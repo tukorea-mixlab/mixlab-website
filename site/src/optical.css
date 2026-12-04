@@ -117,6 +117,44 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
   overflow:hidden;background:var(--studio);
 }
 .index-screen {display:grid;place-items:center;padding:0 var(--pad)}
+.home-intro {
+  position:relative;display:grid;place-items:center;height:100vh;height:100dvh;background:white;
+}
+.home-intro video {
+  display:block;width:auto;height:auto;max-width:min(100%,1280px);max-height:min(100%,720px);
+  object-fit:contain;opacity:0;
+}
+.home-intro video[data-playing] {opacity:1}
+.home-intro .intro-skip {
+  position:absolute;right:var(--pad);bottom:max(22px,env(safe-area-inset-bottom));
+  min-height:44px;padding:0 10px;background:transparent;border:0;color:#59636b;font-size:14px;
+}
+.home-intro .intro-skip:hover {text-decoration:underline;text-underline-offset:4px}
+@media (scripting:enabled) {
+  .static-desktop-home>.optical.is-index::after {
+    content:"";position:absolute;z-index:7;inset:0;background:white;pointer-events:none;
+    animation:intro-shell-release 0s 6s forwards;
+  }
+}
+@keyframes intro-shell-release {to {visibility:hidden}}
+.optical[data-home-reveal] .index-screen::before {
+  content:"";position:absolute;inset:0;background:white;pointer-events:none;
+  animation:intro-white-leave 420ms ease-out both;
+}
+.optical[data-home-reveal] .front-card {
+  animation:intro-card-rise 440ms cubic-bezier(.22,.76,.24,1) backwards;
+}
+.optical[data-home-reveal] .front-card:nth-child(2) {animation-delay:90ms}
+.optical[data-home-reveal] .front-card:nth-child(3) {animation-delay:180ms}
+.optical[data-home-reveal] .front-card:nth-child(4) {animation-delay:270ms}
+@keyframes intro-white-leave {to {opacity:0}}
+@keyframes intro-card-rise {
+  from {opacity:0;transform:translateY(var(--intro-rise,36px))}
+  to {opacity:1;transform:translateY(0)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .optical[data-home-reveal] {--intro-rise:12px}
+}
 .optical.is-index {position:relative}
 .index-credit {
   position:absolute;inset:auto var(--pad) max(20px,env(safe-area-inset-bottom));padding:0;

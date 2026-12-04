@@ -1,9 +1,10 @@
-import {lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
 import Classic from './App';
 import FlatDetail from './FlatDetail';
 import BackIcon from './BackIcon';
 import FieldFilter from './FieldFilter';
 import {Header, SiteCredit} from './Layout';
+import HomeIntro, {shouldPlayHomeIntro} from './HomeIntro';
 import {makeArchive, menus, type Section} from './archiveContent';
 import {readArchiveRoute, type ArchiveRoute as Route} from './archiveRoute';
 import {readEntries, seed} from './data';
@@ -45,6 +46,9 @@ function TurnIcon({right=false}:{right?:boolean}) {
 export default function OpticalApp() {
   const [flat,setFlat] = useState(initialFlat);
   const [view,setView] = useState<Route>(route);
+  const [intro,setIntro] = useState<'film'|'reveal'|'off'>(() =>
+    !flat && !view.section && shouldPlayHomeIntro() ? 'film' : 'off');
+  const finishIntro = useCallback(() => setIntro('reveal'),[]);
   const [phase,setPhase] = useState<Phase>('browse');
   const [dir,setDir] = useState(1);
   const [origin,setOrigin] = useState<Origin>();
@@ -91,6 +95,7 @@ export default function OpticalApp() {
   }
   function resetMotion() {
     pendingFilter.current = undefined;
+    setIntro('off');
     clearToast();
     setOrigin(undefined);
     setPhase('browse');
@@ -135,6 +140,7 @@ export default function OpticalApp() {
     const enable = () => {
       persist('interactive');
       resetMotion();
+      if (shouldPlayHomeIntro()) setIntro('film');
       seenHint.current = null;
       write({});
       setFlat(false);
@@ -256,7 +262,9 @@ export default function OpticalApp() {
   });
 
   if (flat) return <Classic location={location.pathname+location.search}/>;
+  if (!section && intro === 'film') return <HomeIntro onFinish={finishIntro}/>;
   return <div ref={archive} className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
+    data-home-reveal={!section && intro === 'reveal' ? '' : undefined}
     style={phase==='enter' && origin ? {'--origin-frame':origin.frameMix,'--origin-ink':origin.ink} as CSSProperties : undefined}>
     <Header mode="archive" entries={entries} projects={content.project} section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff}/>
     {!section && <><main className="index-screen" aria-label="MIXLAB 아카이브">
