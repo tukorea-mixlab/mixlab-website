@@ -28,7 +28,7 @@ export default function App({location,mobile=false,responsive=false}:{location:s
  let body;
  switch(path){
  case '/':case '/aboutus':body=byDevice(isMobile=><About entries={entries} home={path==='/'} mobile={isMobile}/>);break;
- case '/people':body=byDevice(isMobile=><People entries={entries} mobile={isMobile}/>);break;
+ case '/people':body=<People entries={entries}/>;break;
  case '/project':case '/design-tools':body=<Projects entries={entries} path={path}/>;break;
  case '/publication_journal':case '/publication_conference':body=<Publications entries={entries} path={path}/>;break;
  case '/news':case '/ms-student-current':body=<Shell title={title}><Gallery rows={publicEntries(entries,path==='/news'?'news':'research')} style={path==='/news'?'news':''}/></Shell>;break;

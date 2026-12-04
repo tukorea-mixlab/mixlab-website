@@ -49,9 +49,9 @@ export function Publications({entries,path}:Props&{path:string}){
  const journal=path==='/publication_journal';
  return <Shell title="Publications"><Tabs path={path} items={ [['/publication_journal','JOURNAL'],['/publication_conference','CONFERENCE']] }/><Block title={journal?'JOURNAL PUBLICATIONS':'CONFERENCE PROCEEDINGS'}><PublicationTable entries={entries} kind={journal?'journal':'conference'}/></Block></Shell>;
 }
-export function People({entries,mobile=false}:Props&{mobile?:boolean}){
+export function People({entries}:Props){
  const members=publicEntries(entries,'person'),groups=Array.from(new Set(members.map(r=>r.group)));
- return <Shell title="People">{!mobile&&<p className="section-link people-research"><a href="/ms-student-current">Master’s Research <span aria-hidden="true">↗</span></a></p>}<Block title="DIRECTORS">{publicEntries(entries,'director').map(r=>{
+ return <Shell title="People"><Block title="DIRECTORS">{publicEntries(entries,'director').map(r=>{
  const education=r.body.split(/학력[ㅤ\s]*/)[1]?.split('전문분야')[0]?.trim();
  const career=r.body.split('주요경력')[1]?.split('연구실적')[0]?.trim();
  return <section key={r.id} className="director">{r.image&&<a href={url(r)}><img src={r.image} alt={r.title}/></a>}<div><h3><a href={url(r)}>{r.title}</a></h3><dl>{[['직위(직급)',r.summary],['이메일',r.link.replace('mailto:','')],['학력',education],['전문분야',r.group],['주요경력',career?.split('\n').slice(0,4).join('\n')]].map(([k,v])=>v&&<div key={k}><dt>{k}</dt><dd>{k==='이메일'?<a href={safeLink(r.link)}>{v}</a>:v}</dd></div>)}</dl><a className="minor" href={url(r)}>더보기</a></div></section>;

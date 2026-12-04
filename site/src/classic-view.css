@@ -68,7 +68,10 @@
 .section-link a,.footer-search {display:inline-flex;align-items:center;gap:8px;min-height:44px}
 .section-link {margin-top:32px}
 .section-link a {text-decoration:underline;text-underline-offset:4px}
-.people-research {margin:0 0 24px}
+.members .tile img {object-position:center 5%}
+@media (min-width:720px) {
+  .director h3 {padding-top:0;margin-top:-1px;line-height:1;text-box:trim-start cap}
+}
 .footer-search {margin-top:8px;color:#c2c2c4;font-size:14px}
 footer .search {text-align:left}
 footer .search p {margin:0}
