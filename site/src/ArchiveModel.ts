@@ -1,0 +1,411 @@
+import * as THREE from 'three';
+import {archiveToneMask} from './ArchiveFocus';
+import {frameAccentStrength,frameColors,frameStock} from './archiveContent';
+
+export interface SlideItem {
+  title: string;
+  image: string;
+  color: string;
+  label: string;
+}
+
+type Rect = [number, number, number, number, number];
+// Both renderers share a 3840 × 2304 frame atlas with four integral fasteners.
+// Keeping the UV plane proportional to its source preserves circular heads and the 16:9 window.
+const atlasW=3840,atlasH=2304,units=4.48/(3836-4);
+const outerBottom=.18,plateHeight=(2300-4)*units,plateCenter=outerBottom+plateHeight/2;
+const outline:Rect=[-2.214,outerBottom+.025,4.428,plateHeight-.050,.109];
+const aperture:Rect=[(208-atlasW/2)*units,outerBottom+(2300-2115)*units,3424*units,1926*units,38*units];
+const shapeCache = new Map<string, THREE.BufferGeometry>();
+const stock = new Map<string, THREE.Material>();
+let brushing: THREE.CanvasTexture | undefined;
+
+function geometry(key: string, make: () => THREE.BufferGeometry) {
+  let geo = shapeCache.get(key);
+  if (!geo) { geo = make(); shapeCache.set(key, geo); }
+  return geo;
+}
+function material<M extends THREE.Material>(key: string, make: () => M): M {
+  if (!stock.has(key)) stock.set(key, make());
+  return stock.get(key) as M;
+}
+function rounded(path: THREE.Path, [x, y, w, h, r]: Rect, hole = false) {
+  if (!hole) {
+    path.moveTo(x+r,y); path.lineTo(x+w-r,y); path.quadraticCurveTo(x+w,y,x+w,y+r);
+    path.lineTo(x+w,y+h-r); path.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+    path.lineTo(x+r,y+h); path.quadraticCurveTo(x,y+h,x,y+h-r);
+    path.lineTo(x,y+r); path.quadraticCurveTo(x,y,x+r,y);
+  } else {
+    path.moveTo(x+r,y); path.quadraticCurveTo(x,y,x,y+r);
+    path.lineTo(x,y+h-r); path.quadraticCurveTo(x,y+h,x+r,y+h);
+    path.lineTo(x+w-r,y+h); path.quadraticCurveTo(x+w,y+h,x+w,y+h-r);
+    path.lineTo(x+w,y+r); path.quadraticCurveTo(x+w,y,x+w-r,y);
+    path.lineTo(x+r,y);
+  }
+  path.closePath();
+}
+function ring(key: string, outer: Rect, hole: Rect | undefined, depth: number, bevel: number) {
+  return geometry(key, () => {
+    const shape = new THREE.Shape();
+    rounded(shape,outer);
+    if (hole) { const cut = new THREE.Path(); rounded(cut,hole,true); shape.holes.push(cut); }
+    const geo = new THREE.ExtrudeGeometry(shape, {depth, bevelEnabled:bevel>0, bevelThickness:bevel,
+      bevelSize:bevel, bevelSegments:4, curveSegments:18, steps:1});
+    geo.translate(0,0,-depth/2);
+    return geo;
+  });
+}
+function brushMap() {
+  if (brushing) return brushing;
+  const side=768,c=document.createElement('canvas');c.width=c.height=side;
+  const ctx=c.getContext('2d')!;
+  const pixels=ctx.createImageData(side,side);
+  let seed=73;
+  const rnd=()=>{seed=Math.imul(seed,1664525)+1013904223|0; return (seed>>>0)/4294967296;};
+  for(let y=0;y<side;y++) {
+    const band=168+rnd()*54;
+    let fiber=0;
+    for(let x=0;x<side;x++) {
+      fiber=fiber*.75+(rnd()-.5)*11;
+      const p=(y*side+x)*4,v=band+fiber;
+      pixels.data.set([v,v,v,255],p);
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  brushing=new THREE.CanvasTexture(c);
+  brushing.wrapS=brushing.wrapT=THREE.RepeatWrapping;
+  brushing.repeat.set(2,3);
+  return brushing;
+}
+const photos=new Map<string,THREE.Texture>();
+const photoReady=new Map<string,Promise<void>>();
+function photograph(name:string){
+  let t=photos.get(name);
+  if(!t){
+    let finish!:()=>void;
+    photoReady.set(name,new Promise<void>(resolve=>{finish=resolve;}));
+    t=new THREE.TextureLoader().load('/media/railphoto/'+name+(name==='steel'?'.png':'.webp'),finish,undefined,()=>{
+      // Failed frame images fall back to the three-dimensional acrylic underneath.
+      const empty=document.createElement('canvas');empty.width=empty.height=2;
+      if(name==='steel'){const cx=empty.getContext('2d')!;cx.fillStyle='#b0b0b1';cx.fillRect(0,0,2,2);}
+      if(t){t.image=empty;t.needsUpdate=true;}finish();
+    });
+    t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;
+    if(name==='steel')t.wrapS=t.wrapT=THREE.RepeatWrapping;
+    photos.set(name,t);
+  }
+  return t;
+}
+function steel(){return material('brushed physical stock',()=>new THREE.MeshPhysicalMaterial({
+  color:0xf8f7f5,map:photograph('steel'),metalness:.68,roughness:.32,roughnessMap:brushMap(),bumpMap:brushMap(),bumpScale:.00065,anisotropy:.42,envMapIntensity:1.12}));}
+function brushedAlongRail(geo:THREE.BufferGeometry){
+  const pos=geo.getAttribute('position'),norm=geo.getAttribute('normal'),uv=geo.getAttribute('uv');
+  for(let i=0;i<pos.count;i++){
+    // Reflectance lines follow the extrusion direction even around the outer lip.
+    const nx=Math.abs(norm.getX(i)),ny=Math.abs(norm.getY(i)),nz=Math.abs(norm.getZ(i));
+    if(nz>.8)uv.setXY(i,pos.getX(i)/.57,pos.getY(i)/.35);
+    else uv.setXY(i,pos.getZ(i)/2.8,(nx>ny?pos.getY(i):pos.getX(i))/.43);
+  }
+  return geo;
+}
+function printSurface(map:THREE.Texture,cutout=false){
+  const m=new THREE.MeshBasicMaterial({map,alphaTest:cutout?.33:0,toneMapped:false,blending:THREE.NoBlending});
+  // Store an explicit bypass mask for ArchiveFocus, after alpha-test cutouts are evaluated.
+  // The renderer uses an opaque display buffer; alpha is only consumed by the HDR compositor.
+  m.onBeforeCompile=shader=>{
+    shader.uniforms.archiveToneMask=archiveToneMask;
+    shader.fragmentShader='uniform float archiveToneMask;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
+      '#include <opaque_fragment>\ngl_FragColor.a=mix(gl_FragColor.a,0.0,archiveToneMask);');
+  };
+  return m;
+}
+function frameEmulsion(base:string,accent:string,weight:{value:number}){
+  const face=printSurface(photograph(base),true);
+  const gloss={value:photograph(accent)},prepare=face.onBeforeCompile;
+  face.onBeforeCompile=function(shader,renderer){
+    prepare.call(this,shader,renderer);
+    shader.uniforms.accentAtlas=gloss;shader.uniforms.accentWeight=weight;
+    shader.fragmentShader='uniform sampler2D accentAtlas;\nuniform float accentWeight;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      if(accentWeight<=0.) diffuseColor*=texture2D(map,vMapUv);
+      else if(accentWeight>=1.) diffuseColor*=texture2D(accentAtlas,vMapUv);
+      else {
+        vec4 base=sRGBTransferOETF(texture2D(map,vMapUv));
+        vec4 accent=sRGBTransferOETF(texture2D(accentAtlas,vMapUv));
+        diffuseColor*=sRGBTransferEOTF(mix(base,accent,accentWeight));
+      }
+    `);
+  };
+  return face;
+}
+function photographedFace(){
+  // One continuous atlas supplies the screen print, including the exact driver recess.
+  // Raise the four existing screw-head footprints into turned metal profiles. Every
+  // radial sample still uses the same atlas pixel, so closeups gain parallax, not eight bolts.
+  const position:number[]=[],uv:number[]=[],indices:number[]=[];
+  function vertex(x:number,y:number,z:number){
+    position.push((x-atlasW/2)*units,plateCenter+(atlasH/2-y)*units,z);
+    uv.push(x/atlasW,1-y/atlasH);
+  }
+  vertex(0,atlasH,0);vertex(atlasW,atlasH,0);vertex(atlasW,0,0);vertex(0,0,0);
+  indices.push(0,1,2,0,2,3);
+  const segments=80,profile=[[0,.017],[20,.020],[37,.020],[41,.019],[45,.016],[48,.010],[51,.003],[53,.0005]];
+  for(const cy of [96,2208])for(const cx of [100,3740]){
+    const start=position.length/3;
+    profile.forEach(([r,z],ringIndex)=>{
+      for(let i=0;i<=segments;i++){
+        const a=2*Math.PI*i/segments;
+        vertex(cx+Math.cos(a)*r,cy-Math.sin(a)*r,z);
+        if(!ringIndex||i===segments)continue;
+        const inner=start+(ringIndex-1)*(segments+1)+i,outer=inner+segments+1;
+        indices.push(inner,outer,outer+1,inner,outer+1,inner+1);
+      }
+    });
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);
+  return g;
+}
+function chrome() {return material('polished steel',()=>new THREE.MeshStandardMaterial({
+  color:0xf5f5f0,metalness:.98,roughness:.2,envMapIntensity:1.1}));}
+function dark() {return material('charcoal gasket',()=>new THREE.MeshStandardMaterial({
+  color:0x36383b,metalness:.55,roughness:.34}));}
+function acrylic(tint: string, active: boolean, edge = false) {
+  return material('acrylic '+tint+active+edge,()=>{
+    const color=new THREE.Color(tint);
+    const saturated=Math.max(color.r,color.g,color.b)-Math.min(color.r,color.g,color.b)>.048;
+    // Dyed methacrylate has a deep body colour and a much clearer polished cut edge.
+    const dye=color.clone().multiplyScalar(saturated?(edge?.53:.72):(edge?.89:.94));
+    return new THREE.MeshPhysicalMaterial({
+      color:dye,metalness:saturated?.14:.12,roughness:edge?.11:saturated?.19:.36,
+      clearcoat:saturated?.53:.66,clearcoatRoughness:active?.12:.2,
+      specularIntensity:saturated?.49:.72,transmission:saturated?.12:.18,
+      attenuationColor:color,attenuationDistance:saturated?.14:.7,
+      thickness:.19,ior:1.49,envMapIntensity:edge?1.02:.82,
+    });
+  });
+}
+function mesh(geo:THREE.BufferGeometry,mat:THREE.Material,at:[number,number,number]=[0,0,0]) {
+  const m=new THREE.Mesh(geo,mat);
+  m.position.set(...at);m.castShadow=true;m.receiveShadow=true;
+  return m;
+}
+type Printed={mat:THREE.MeshBasicMaterial;texture:THREE.Texture;refs:number;alive:boolean;ready:Promise<void>};
+const library=new Map<string,Printed>();
+const live=new Map<THREE.Group,{
+  key:string;frameName:string;accentName:string;strength:number;weight:{value:number};
+  insert:THREE.Group;face:THREE.MeshBasicMaterial;edge:THREE.MeshPhysicalMaterial;
+  baseEdge:THREE.MeshPhysicalMaterial;accentEdge:THREE.MeshPhysicalMaterial
+}>();
+function exampleFilm(tint:string){
+  const c=document.createElement('canvas');c.width=768;c.height=432;
+  const ctx=c.getContext('2d')!;
+  const gradient=ctx.createLinearGradient(0,0,768,432);
+  gradient.addColorStop(0,'#252c42');gradient.addColorStop(.5,tint||'#aaaeba');gradient.addColorStop(1,'#748aa4');
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,768,432);ctx.lineWidth=2;
+  for(let i=0;i<44;i++){
+    ctx.strokeStyle='hsla('+(205+i*3)+',72%,83%,.44)';
+    ctx.beginPath();ctx.ellipse(492,202,60+i*12,95+i*5,-.68,0,Math.PI*2);ctx.stroke();
+  }
+  return c;
+}
+function film(item:SlideItem,key:string){
+  const existing=library.get(key);if(existing){existing.refs++;return existing;}
+  const tex:THREE.Texture=new THREE.CanvasTexture(exampleFilm(item.color));tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
+  const mat=printSurface(tex),scale={value:new THREE.Vector2(1,1)};
+  const matte={value:new THREE.Color('#eeefed')};
+  const prepare=mat.onBeforeCompile;
+  mat.onBeforeCompile=function(shader,renderer){
+    prepare.call(this,shader,renderer);
+    shader.uniforms.printScale=scale;shader.uniforms.printMatte=matte;
+    shader.fragmentShader='uniform vec2 printScale;\nuniform vec3 printMatte;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec2 artUV=(vMapUv-.5)*printScale+.5;
+      vec4 artwork=texture2D(map,clamp(artUV,0.,1.));
+      float inside=step(0.,artUV.x)*step(artUV.x,1.)*step(0.,artUV.y)*step(artUV.y,1.);
+      diffuseColor.rgb*=mix(printMatte,artwork.rgb,artwork.a*inside);
+    `);
+  };
+  let finish!:()=>void;
+  const ready=new Promise<void>(resolve=>{finish=resolve;});
+  const data:Printed={mat,texture:tex,refs:1,alive:true,ready};
+  if(item.image.trim()){
+    const image=new Image();image.crossOrigin='anonymous';
+    image.onload=()=>{
+      if(data.alive&&image.naturalWidth&&image.naturalHeight){
+        const svg=/\.svg(?:[?#]|$)/i.test(item.image);
+        const isGraphic=svg||/\/logo\./i.test(item.image);
+        const ratio=image.naturalWidth/image.naturalHeight, frame=16/9;
+        // Map native photo pixels directly. A 4K input uploads at 4K; only a source over
+        // the GPU's 4K budget needs resampling. Vectors rasterize independently at 2K.
+        const max=Math.max(image.naturalWidth,image.naturalHeight);
+        let source:HTMLImageElement|HTMLCanvasElement=image;
+        if(svg||max>4096){
+          const cap=svg?2048:4096,c=document.createElement('canvas');
+          c.width=Math.max(1,Math.round(image.naturalWidth*cap/max));
+          c.height=Math.max(1,Math.round(image.naturalHeight*cap/max));
+          const ctx=c.getContext('2d')!;ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,c.width,c.height);
+          source=c;
+        }
+        const size=isGraphic?.68:1;
+        const project=item.label==='연구 프로젝트'||item.label==='디자인 도구';
+        if(project&&ratio>=1.4)scale.value.set(Math.min(1,frame/ratio),Math.min(1,ratio/frame));
+        else scale.value.set(Math.max(1,frame/ratio)/size,Math.max(1,ratio/frame)/size);
+        if(isGraphic)matte.value.set('#6b758b');
+        // A placeholder may already own immutable WebGL storage at a different
+        // resolution. Allocate native stock for the print, then release the old map.
+        const loaded=new THREE.Texture(source);
+        loaded.colorSpace=THREE.SRGBColorSpace;loaded.anisotropy=8;loaded.needsUpdate=true;
+        mat.map=loaded;data.texture=loaded;tex.dispose();
+      }
+      finish();
+    };
+    image.onerror=finish;image.src=item.image;
+  }else finish();
+  library.set(key,data);return data;
+}
+function torx(){
+  const shape=new THREE.Shape();shape.absarc(0,0,.052,0,2*Math.PI,false);
+  const socket=new THREE.Path();
+  for(let n=0;n<=72;n++){
+    const a=-n*Math.PI/36,r=.019+.0043*Math.cos(6*a);
+    if(n===0)socket.moveTo(r,0);else socket.lineTo(r*Math.cos(a),r*Math.sin(a));
+  }
+  socket.closePath();shape.holes.push(socket);
+  return new THREE.ExtrudeGeometry(shape,{depth:.018,bevelEnabled:true,bevelSegments:3,
+    bevelSize:.003,bevelThickness:.004,curveSegments:12});
+}
+const runnerX=1.82;
+// U section in z/y. The jaw bevel comes to z=.146; its liner ends at .119,
+// leaving .013 clearance to the photographic acrylic at z=.106.
+function shoeGeometry(){
+  const s=new THREE.Shape();
+  const corners=[[.30,.054],[.30,.280],[.268,.320],[.178,.320],[.151,.284],
+    [.151,.151],[.136,.140],[-.136,.140],[-.151,.151],[-.151,.284],[-.178,.320],
+    [-.268,.320],[-.30,.280],[-.30,.054]];
+  corners.forEach(([x,y],n)=>n?s.lineTo(x,y):s.moveTo(x,y));s.closePath();
+  const g=new THREE.ExtrudeGeometry(s,{depth:.39,bevelEnabled:true,bevelThickness:.005,bevelSize:.005,bevelSegments:3});
+  g.translate(0,0,-.195);g.rotateY(Math.PI/2);return g;
+}
+function carriageRunner(){
+  const s=new THREE.Shape();
+  // A captured T foot runs under the machined lips. Only its narrow neck
+  // projects through the continuous groove to support the moving shoe.
+  const profile=[[-.160,-.207],[.160,-.207],[.160,-.148],[.082,-.148],
+    [.082,-.055],[.214,-.055],[.214,.044],[.202,.057],[-.202,.057],[-.214,.044],
+    [-.214,-.055],[-.082,-.055],[-.082,-.148],[-.160,-.148]];
+  profile.forEach(([x,y],i)=>i?s.lineTo(x,y):s.moveTo(x,y));s.closePath();
+  const g=new THREE.ExtrudeGeometry(s,{depth:.574,bevelEnabled:true,bevelThickness:.004,bevelSize:.004,bevelSegments:2});
+  g.translate(0,0,-.287);return brushedAlongRail(g);
+}
+export function createSlide(item:SlideItem){
+  const g=new THREE.Group();g.name='Optical slide · '+item.title;g.userData.isSlide=true;
+  const frameName=frameStock(item,false),tint=frameColors[frameName];
+  const accentName=frameStock(item,true),weight={value:0};
+  const baseEdge=acrylic(tint,false,true),edge=baseEdge.clone();
+  const accentEdge=acrylic(accentName==='menu-blue'?'#869aff':frameColors.blue,true,true);
+  const core=mesh(ring('thick cut polished acrylic',outline,aperture,.133,.025),edge);
+  const face=geometry('photographed face',photographedFace);
+  const finish=frameEmulsion(frameName,accentName,weight);
+  const front=mesh(face,finish,[0,0,.106]);
+  const rear=mesh(geometry('back of frame',()=>{
+    const back=face.clone().scale(1,1,-1),indices=Array.from(back.index!.array);
+    for(let i=0;i<indices.length;i+=3)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
+    back.setIndex(indices);return back;
+  }),front.material,[0,0,-.106]);
+  front.castShadow=rear.castShadow=false;
+  const insert=new THREE.Group();insert.name='Liftable acrylic plate';g.add(insert);
+  insert.add(core,front,rear);
+  const key=JSON.stringify([item.image,tint]);
+  const print=film(item,key);
+  const filmPlane=geometry('image plane',()=>new THREE.PlaneGeometry(aperture[2]+.24,aperture[3]+.15));
+  const cx=aperture[0]+aperture[2]/2,cy=aperture[1]+aperture[3]/2;
+  const a=mesh(filmPlane,print.mat,[cx,cy,.008]);
+  const b=mesh(filmPlane,print.mat,[cx,cy,-.008]);b.rotation.y=Math.PI;
+  a.castShadow=b.castShadow=false;insert.add(a,b);
+
+  const shoe=geometry('slotted carriage',()=>brushedAlongRail(shoeGeometry()));
+  for(const x of [-runnerX,runnerX]){
+    g.add(mesh(geometry('captive carriage runner',carriageRunner),steel(),[x,0,0]));
+    const bearing=geometry('runner wear pad',()=>new THREE.BoxGeometry(.285,.016,.48));
+    g.add(mesh(bearing,dark(),[x,-.219,0]));
+    const carriage=mesh(shoe,steel(),[x,0,0]);g.add(carriage);
+    // Narrow black elastomer pads sit between the optical plastic and the steel jaws.
+    const pad=geometry('liner',()=>new THREE.BoxGeometry(.369,.108,.027));
+    for(const side of [-1,1])g.add(mesh(pad,dark(),[x,.223,side*.1325]));
+    const bed=geometry('cushioned shoe bed',()=>new THREE.BoxGeometry(.36,.032,.235));
+    g.add(mesh(bed,dark(),[x,.1615,0]));
+  }
+  live.set(g,{key,frameName,accentName,strength:frameAccentStrength(item),weight,insert,face:finish,edge,baseEdge,accentEdge});return g;
+}
+export function whenSlideReady(group:THREE.Group): Promise<void>{
+  const part=live.get(group);
+  return part?Promise.all([library.get(part.key)?.ready,photoReady.get(part.frameName),photoReady.get(part.accentName),photoReady.get('steel')]).then(()=>{}):Promise.resolve();
+}
+export function setSlideLift(group:THREE.Group,height:number,angle=0){
+  const part=live.get(group);if(!part)return;
+  const roll=-THREE.MathUtils.clamp(angle,0,.16), pivotX=runnerX+.19, pivotY=outerBottom;
+  // Clockwise rotation about the right shoe lifts the left corner. The slider stays
+  // level and engaged with the track; translation lifts only the optical insert.
+  part.insert.rotation.z=roll;
+  part.insert.position.x=pivotX-(Math.cos(roll)*pivotX-Math.sin(roll)*pivotY);
+  part.insert.position.y=Math.max(0,height)+pivotY-(Math.sin(roll)*pivotX+Math.cos(roll)*pivotY);
+}
+export function setSlideActive(group:THREE.Group,coverage:number|boolean){
+  const part=live.get(group);if(!part)return;
+  const weight=Number(coverage)*part.strength;
+  if(part.weight.value===weight)return;
+  part.weight.value=weight;
+  const {edge,baseEdge,accentEdge}=part;
+  edge.color.lerpColors(baseEdge.color,accentEdge.color,weight);
+  edge.attenuationColor.lerpColors(baseEdge.attenuationColor,accentEdge.attenuationColor,weight);
+  for(const key of ['metalness','clearcoat','clearcoatRoughness','specularIntensity','transmission','attenuationDistance'] as const){
+    edge[key]=THREE.MathUtils.lerp(baseEdge[key],accentEdge[key],weight);
+  }
+}
+export function disposeSlide(group:THREE.Group){
+  const obj=live.get(group);if(!obj)return;
+  const entry=library.get(obj.key);
+  if(entry&&--entry.refs===0){
+    entry.alive=false;entry.mat.dispose();entry.texture.dispose();library.delete(obj.key);
+  }
+  obj.face.dispose();obj.edge.dispose();
+  group.traverse(child=>{if(child instanceof THREE.InstancedMesh)child.dispose()});
+  live.delete(group);
+}
+// Continuous steel rail in x/y. The lower channel captures the T runner; the taller
+// outside wall begins at |x|=2.32, outside both the acrylic and its corner screw.
+function guideExtrusion(len:number,side:number){
+  const shape=new THREE.Shape(),profile=[[-.54,-.39],[.75,-.39],[.75,.155],[.724,.188],
+    [.531,.188],[.502,.157],[.502,-.075],[.115,-.075],[.115,-.124],
+    [.188,-.124],[.188,-.235],[-.188,-.235],[-.188,-.124],[-.115,-.124],[-.115,-.075],
+    [-.524,-.075],[-.54,-.092]];
+  const p=side>0?profile:profile.map(([x,y])=>[-x,y]).reverse();
+  p.forEach(([x,y],i)=>i?shape.lineTo(x,y):shape.moveTo(x,y));shape.closePath();
+  const g=new THREE.ExtrudeGeometry(shape,{depth:len-.012,bevelEnabled:true,bevelThickness:.006,bevelSize:.005,bevelSegments:3});
+  g.translate(0,0,-(len-.012)/2);return brushedAlongRail(g);
+}
+export function createHolder(railLength=8.8){
+  const g=new THREE.Group();g.name='Precision-ground parallel rails';
+  const length=Math.max(2,railLength);
+  const screw=geometry('rail fastener',torx);
+  const washer=geometry('rail washer',()=>new THREE.CylinderGeometry(.096,.099,.022,48));
+  const socket=geometry('rail fastener shadow',()=>new THREE.CylinderGeometry(.079,.079,.026,40));
+  for(const x of [-runnerX,runnerX]){
+    const side=Math.sign(x);
+    const frame=geometry('extruded track '+side+' '+length,()=>guideExtrusion(length,side));
+    g.add(mesh(frame,steel(),[x,0,0]));
+    for(let j=0;j<Math.ceil(length/2.4);j++){
+      const z=-length/2+.54+j*2.4;if(z>length/2-.25)continue;
+      const plate=mesh(washer,steel(),[x+side*.764,-.131,z]);plate.rotation.z=Math.PI/2;
+      const backing=mesh(socket,dark(),[x+side*.779,-.131,z]);backing.rotation.z=Math.PI/2;
+      const head=mesh(screw,chrome(),[x+side*.790,-.131,z]);head.rotation.y=side*Math.PI/2;head.scale.setScalar(1.56);
+      g.add(plate,backing,head);
+    }
+  }
+  return g;
+}
+export function disposeArchiveModels(){
+  for(const group of Array.from(live.keys()))disposeSlide(group);
+  shapeCache.forEach(g=>g.dispose());shapeCache.clear();
+  stock.forEach(m=>m.dispose());stock.clear();photos.forEach(t=>t.dispose());photos.clear();photoReady.clear();brushing?.dispose();brushing=undefined;
+}

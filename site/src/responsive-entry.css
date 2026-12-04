@@ -1,0 +1,7 @@
+.static-desktop-home {display:contents}
+.static-mobile-home {display:none}
+@media (max-width:767px), (hover:none) and (pointer:coarse) {
+  .static-desktop-home {display:none}
+  .static-mobile-home {display:contents}
+  html:has(.legacy-mobile-head) {scrollbar-gutter:stable;scroll-padding-block-start:55px}
+}
