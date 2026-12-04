@@ -12,7 +12,6 @@ import './optical.css';
 const loadStage = () => import('./ArchiveStage');
 const Stage = lazy(loadStage);
 const modeKey = 'mixlab.optical.mode';
-const motionKey = 'mixlab.optical.motion';
 type Phase = 'enter'|'browse'|'extract'|'filter-out'|'filter-in';
 type Origin = {x:number; y:number; width:number; height:number; frameMix:string; ink:string};
 
@@ -33,9 +32,6 @@ function initialFlat() {
 function persist(mode:string) {
   try { localStorage.setItem(modeKey, mode); } catch { /* Storage is optional. */ }
 }
-function reducedMotion() {
-  return typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 function TurnIcon({right=false}:{right?:boolean}) {
   const path = right ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7';
   return <svg viewBox="0 0 24 24" width="23" height="23" fill="none" aria-hidden="true">
@@ -51,11 +47,6 @@ export default function OpticalApp() {
   const [view,setView] = useState<Route>(route);
   const [phase,setPhase] = useState<Phase>('browse');
   const [dir,setDir] = useState(1);
-  const [systemReduced,setSystemReduced] = useState(reducedMotion);
-  const [fullMotion,setFullMotion] = useState(() => {
-    try {return localStorage.getItem(motionKey)==='full';} catch {return false;}
-  });
-  const reduced = systemReduced && !fullMotion;
   const [origin,setOrigin] = useState<Origin>();
   const [hint,setHint] = useState(false);
   const [entries,setEntries] = useState(() => {try {return readEntries();} catch {return seed;}});
@@ -150,30 +141,18 @@ export default function OpticalApp() {
       window.scrollTo(0,0);
     };
     const refresh = () => {try {setEntries(readEntries());} catch {setEntries(seed);}};
-    const mq = matchMedia('(prefers-reduced-motion: reduce)');
-    const motion = () => setSystemReduced(mq.matches);
     window.addEventListener('popstate',change);
     window.addEventListener('hashchange',change);
     window.addEventListener('mixlab-interactive-enable',enable);
     window.addEventListener('storage',refresh);
-    mq.addEventListener('change',motion);
     return () => {
       clearTimeout(toastTimer.current);
       window.removeEventListener('popstate',change);
       window.removeEventListener('hashchange',change);
       window.removeEventListener('mixlab-interactive-enable',enable);
       window.removeEventListener('storage',refresh);
-      mq.removeEventListener('change',motion);
     };
   }, []);
-  function toggleMotion() {
-    const full = !fullMotion;
-    setFullMotion(full);
-    try {
-      if (full) localStorage.setItem(motionKey,'full');
-      else localStorage.removeItem(motionKey);
-    } catch { /* The choice still applies for this visit. */ }
-  }
   useEffect(() => {
     if (flat) return;
     document.title = (view.read && current ? current.title : menu?.name || 'Optical Archive')+' · MIXLAB';
@@ -203,7 +182,7 @@ export default function OpticalApp() {
     lastMenu.current = cat;
     seenHint.current = null;
     setDir(1);
-    setPhase(b && !reduced ? 'enter' : 'browse');
+    setPhase(b ? 'enter' : 'browse');
     const next = cat === section && view.read ? {section:cat,id:current?.id,filter} : {section:cat,id:content[cat][0]?.id};
     write(next);
     window.scrollTo(0,0);
@@ -232,7 +211,7 @@ export default function OpticalApp() {
     const item = current && (!next || current.projectTypes?.includes(next)) ? current : first;
     clearToast();
     const destination:Route = {section,id:item?.id,filter:next};
-    if (reduced || !current || !item) {write(destination,true); return;}
+    if (!current || !item) {write(destination,true); return;}
     pendingFilter.current = destination;
     setPhase('filter-out');
   }
@@ -277,9 +256,9 @@ export default function OpticalApp() {
   });
 
   if (flat) return <Classic location={location.pathname+location.search}/>;
-  return <div ref={archive} className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-motion={reduced?'reduced':'full'} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
+  return <div ref={archive} className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
     style={phase==='enter' && origin ? {'--origin-frame':origin.frameMix,'--origin-ink':origin.ink} as CSSProperties : undefined}>
-    <Header mode="archive" entries={entries} projects={content.project} section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff} reduced={reduced} onToggleMotion={systemReduced ? toggleMotion : undefined}/>
+    <Header mode="archive" entries={entries} projects={content.project} section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff}/>
     {!section && <><main className="index-screen" aria-label="MIXLAB 아카이브">
       <div className="deck-menu">{menus.map(m =>
         <button key={m.id} data-front={m.id} className="front-card" onClick={e => select(m.id,e.currentTarget)} aria-label={m.name+' · '+m.ko}>
@@ -293,7 +272,7 @@ export default function OpticalApp() {
     {section && (!reading || retainedRail === section) && <main className="archive-screen" hidden={reading} aria-label={menu?.name+' 카드 아카이브'}>
       {list.length > 0 && <Suspense fallback={origin && phase==='enter' ? <div className="menu-loading-face" aria-hidden="true" style={{left:origin.x,top:origin.y,width:origin.width,height:origin.height}}>
         <div className="front-face"><span className="slide-window"><span className="slide-name">{menu!.name}</span></span><span className="front-skin"/></div></div> : null}>
-        <Stage key={section} items={list} index={index} phase={phase} suspended={reading} direction={dir} reduced={reduced} onMove={move} onOpen={open} onReady={ready} onExtractEnd={finishExtraction} onFilterPhaseEnd={finishFilterPhase} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={menu!.name}/>
+        <Stage key={section} items={list} index={index} phase={phase} suspended={reading} direction={dir} onMove={move} onOpen={open} onReady={ready} onExtractEnd={finishExtraction} onFilterPhaseEnd={finishFilterPhase} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={menu!.name}/>
       </Suspense>}
       {!reading && <><div className="stage-top">
         <button ref={backBtn} className="stage-back glass" type="button" onClick={home} aria-label={menu!.name+' · 전체 카드로 돌아가기'}><BackIcon/>{menu!.name}</button>

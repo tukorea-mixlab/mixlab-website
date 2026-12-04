@@ -245,7 +245,6 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
   position:fixed;inset:0;z-index:9;background:white;pointer-events:auto;
   opacity:clamp(0,calc((var(--extract-progress,0) - .42) / .58),1);
 }
-.optical[data-motion="reduced"] .whiteout {opacity:var(--extract-progress,0)}
 .reading-pane {min-height:100svh;background:white;outline:none}
 .optical-loading {position:absolute;inset:40% 0 auto;text-align:center;color:#293a44}
 @media(max-width:720px) {
@@ -278,11 +277,7 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
 }
 @media(prefers-reduced-motion:reduce) {
   .op-search {transition:none}
-  .optical[data-motion="reduced"] :is(.field-option,.ink-options i,.op-search) {transition:none}
-}
-.op-motion {
-  position:absolute;right:var(--pad);top:calc(100% - var(--mix-head-inset) + 8px);
-  padding:6px 12px;border-radius:24px;font-size:13px;font-weight:550;
+  .optical :is(.field-option,.ink-options i) {transition:none}
 }
 @media(prefers-reduced-transparency:reduce) {
   .optical .glass {backdrop-filter:none;-webkit-backdrop-filter:none;background:#f1f5f7}

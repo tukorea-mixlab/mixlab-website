@@ -298,7 +298,15 @@ function torx(){
   return new THREE.ExtrudeGeometry(shape,{depth:.018,bevelEnabled:true,bevelSegments:3,
     bevelSize:.003,bevelThickness:.004,curveSegments:12});
 }
-const runnerX=1.82;
+export const conveyorTrack={x:1.82,width:.176,topY:-.093};
+const runnerX=conveyorTrack.x;
+const grooveHalf=conveyorTrack.width/2+.024;
+// Cross section, from the bottom of the outer wall to the inner shoulder.
+export const guideProfile=[
+  [.75,-.39],[.75,.155],[.724,.188],[.683,.188],[.657,.155],[.657,-.075],
+  [grooveHalf,-.075],[grooveHalf,-.361],[-grooveHalf,-.361],[-grooveHalf,-.075],
+  [-.524,-.075],[-.54,-.092],[-.54,-.39]
+];
 // U section in z/y. The jaw bevel comes to z=.146; its liner ends at .119,
 // leaving .013 clearance to the photographic acrylic at z=.106.
 function shoeGeometry(){
@@ -312,11 +320,9 @@ function shoeGeometry(){
 }
 function carriageRunner(){
   const s=new THREE.Shape();
-  // A captured T foot runs under the machined lips. Only its narrow neck
-  // projects through the continuous groove to support the moving shoe.
-  const profile=[[-.160,-.207],[.160,-.207],[.160,-.148],[.082,-.148],
-    [.082,-.055],[.214,-.055],[.214,.044],[.202,.057],[-.202,.057],[-.214,.044],
-    [-.214,-.055],[-.082,-.055],[-.082,-.148],[-.160,-.148]];
+  // The shoulders ride on the guide. A narrow lug grips the belt beneath the shoe.
+  const profile=[[-.061,-.077],[.061,-.077],[.061,-.055],[.214,-.055],
+    [.214,.044],[.202,.057],[-.202,.057],[-.214,.044],[-.214,-.055],[-.061,-.055]];
   profile.forEach(([x,y],i)=>i?s.lineTo(x,y):s.moveTo(x,y));s.closePath();
   const g=new THREE.ExtrudeGeometry(s,{depth:.574,bevelEnabled:true,bevelThickness:.004,bevelSize:.004,bevelSegments:2});
   g.translate(0,0,-.287);return brushedAlongRail(g);
@@ -329,7 +335,8 @@ function carriageMetal(){
 }
 function carriageRubber(){
   return mergeGeometries([-runnerX,runnerX].flatMap(x=>[
-    new THREE.BoxGeometry(.285,.016,.48).translate(x,-.219,0),
+    new THREE.BoxGeometry(.122,.017,.48).translate(x,conveyorTrack.topY+.0085,0),
+    ...[-.163,.163].map(dx=>new THREE.BoxGeometry(.066,.020,.48).translate(x+dx,-.065,0)),
     new THREE.BoxGeometry(.369,.108,.027).translate(x,.223,-.1325),
     new THREE.BoxGeometry(.369,.108,.027).translate(x,.223,.1325),
     new THREE.BoxGeometry(.36,.032,.235).translate(x,.1615,0)
@@ -396,20 +403,14 @@ export function disposeSlide(group:THREE.Group){
   group.traverse(child=>{if(child instanceof THREE.InstancedMesh)child.dispose()});
   live.delete(group);
 }
-// Continuous steel rail in x/y. The lower channel captures the T runner; the taller
-// outside wall begins at |x|=2.32, outside both the acrylic and its corner screw.
 function guideExtrusion(len:number,side:number){
-  const shape=new THREE.Shape(),profile=[[-.54,-.39],[.75,-.39],[.75,.155],[.724,.188],
-    [.683,.188],[.657,.155],[.657,-.161],[.240,-.161],[.240,-.075],[.115,-.075],[.115,-.124],
-    [.188,-.124],[.188,-.235],[-.188,-.235],[-.188,-.124],[-.115,-.124],[-.115,-.075],
-    [-.524,-.075],[-.54,-.092]];
-  const p=side>0?profile:profile.map(([x,y])=>[-x,y]).reverse();
+  const shape=new THREE.Shape();
+  const p=side>0?guideProfile:guideProfile.map(([x,y])=>[-x,y]).reverse();
   p.forEach(([x,y],i)=>i?shape.lineTo(x,y):shape.moveTo(x,y));shape.closePath();
   const g=new THREE.ExtrudeGeometry(shape,{depth:len-.012,bevelEnabled:true,bevelThickness:.006,bevelSize:.005,bevelSegments:3});
   g.translate(0,0,-(len-.012)/2);return brushedAlongRail(g);
 }
-// Toothed belts run next to the captured T feet, below the bottom of each acrylic plate.
-const beltX=runnerX+.449, pulleyRadius=.125, axleHeight=.008;
+const pulleyRadius=.105, toothHeight=.016, axleHeight=conveyorTrack.topY-pulleyRadius-toothHeight;
 type Drive={links:THREE.InstancedMesh; drums:THREE.Mesh[]; span:number; pitch:number; last:number};
 const drives=new Map<THREE.Group,Drive>();
 const treadMatrix=new THREE.Matrix4();
@@ -418,7 +419,7 @@ function alongAxle(profile:THREE.Shape,width:number){
     .translate(0,0,-width/2).rotateY(-Math.PI/2);
 }
 function acrossRails(geo:THREE.BufferGeometry){
-  return mergeGeometries([geo.clone().translate(-beltX,0,0),geo.translate(beltX,0,0)]);
+  return mergeGeometries([geo.clone().translate(-runnerX,0,0),geo.translate(runnerX,0,0)]);
 }
 function installConveyor(holder:THREE.Group,length:number){
   const span=length-.40, circumference=2*span+2*Math.PI*pulleyRadius;
@@ -427,12 +428,12 @@ function installConveyor(holder:THREE.Group,length:number){
   profile.moveTo(-half,coreRadius);profile.lineTo(half,coreRadius);
   profile.absarc(half,0,coreRadius,Math.PI/2,-Math.PI/2,true);
   profile.lineTo(-half,-coreRadius);profile.absarc(-half,0,coreRadius,-Math.PI/2,Math.PI/2,true);
-  const core=mesh(geometry('timing belt backing '+length,()=>acrossRails(alongAxle(profile,.303))),dark(),[0,axleHeight,0]);
+  const core=mesh(geometry('timing belt backing '+length,()=>acrossRails(alongAxle(profile,conveyorTrack.width-.008))),dark(),[0,axleHeight,0]);
   core.castShadow=false;holder.add(core);
   const rib=new THREE.Shape();
   rib.moveTo(-pitch*.43,-.015);rib.lineTo(pitch*.43,-.015);rib.lineTo(pitch*.35,.009);
-  rib.lineTo(pitch*.26,.016);rib.lineTo(-pitch*.32,.016);rib.closePath();
-  const links=new THREE.InstancedMesh(geometry('paired timing belt teeth '+length,()=>acrossRails(alongAxle(rib,.312))),
+  rib.lineTo(pitch*.26,toothHeight);rib.lineTo(-pitch*.32,toothHeight);rib.closePath();
+  const links=new THREE.InstancedMesh(geometry('paired timing belt teeth '+length,()=>acrossRails(alongAxle(rib,conveyorTrack.width))),
     material('belt graphite',()=>new THREE.MeshStandardMaterial({color:0x808c95,metalness:.67,roughness:.36})),count);
   const treadColor=new THREE.Color(0xd4d6d7),spliceColor=new THREE.Color(0xffffff);
   for(let i=0;i<count;i++)links.setColorAt(i,i%9===0?spliceColor:treadColor);
@@ -451,7 +452,7 @@ function installConveyor(holder:THREE.Group,length:number){
       const a=i*2*Math.PI/3,cut=new THREE.Path();
       cut.absarc(.055*Math.cos(a),.055*Math.sin(a),.019,0,2*Math.PI,true);s.holes.push(cut);
     }
-    return acrossRails(alongAxle(s,.360));
+    return acrossRails(alongAxle(s,conveyorTrack.width+.018));
   });
   const drums=[-half,half].map(z=>{
     const drum=mesh(pulley,chrome(),[0,axleHeight,z]);drum.name='Conveyor pulley';

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { archiveGraphicScale,frameAccentStrength,frameStock } from './archiveContent';
 import { createArchiveFocus } from './ArchiveFocus';
-import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setConveyorPosition, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
+import { conveyorTrack, createHolder, createSlide, disposeArchiveModels, disposeSlide, guideProfile, setConveyorPosition, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
 
 type ArchiveItem = { id: string; title: string; image: string; color: string; label: string };
 type IntroClock={current:number};
@@ -13,7 +13,6 @@ type StageProps = {
   index: number;
   phase: 'enter' | 'browse' | 'extract' | 'filter-out' | 'filter-in';
   direction: number;
-  reduced: boolean;
   introWidth?: number;
   introOrigin?: IntroOrigin;
   circular?: boolean;
@@ -60,7 +59,7 @@ function stageFrames(draw:(now:number,dt:number)=>boolean, suspended:()=>boolean
 
 function useStageWake(props:StageProps){
   const wake=useRef<(()=>void)|null>(null);
-  useLayoutEffect(()=>{wake.current?.()},[props.items,props.index,props.phase,props.direction,props.reduced,props.canOpen,props.openableId,props.introOrigin,props.introWidth,props.suspended]);
+  useLayoutEffect(()=>{wake.current?.()},[props.items,props.index,props.phase,props.direction,props.canOpen,props.openableId,props.introOrigin,props.introWidth,props.suspended]);
   return wake;
 }
 
@@ -91,6 +90,8 @@ const CARD_Y=1.522;
 const PITCH=2.43;
 const RAIL_FRONT=3.05,RAIL_REAR=-18.15;
 const RAIL_CENTER=(RAIL_FRONT+RAIL_REAR)/2;
+const guideFinish=['#768185','#aab4b9','#d2dadd','#b6c0c5','#849095','#aab4b9',
+  '#788386','#505b62','#788386','#aab4b9','#bbc4c8','#849095'];
 const INTRO_SECONDS=1.2;
 const EXTRACT_SECONDS=.60;
 
@@ -98,10 +99,10 @@ const EXTRACT_SECONDS=.60;
 // so shader compilation or a slow frame cannot skip the entire interaction.
 function createStageMotionClock(initialPhase:StageProps['phase']){
   let last=initialPhase,elapsed=0,announced=false;
-  return {step(phase:StageProps['phase'],dt:number,reduced:boolean){
+  return {step(phase:StageProps['phase'],dt:number){
     if(phase!==last){last=phase;elapsed=0;announced=false}
     const filtering=phase==='filter-out'||phase==='filter-in';
-    const duration=phase==='extract' ? (reduced ? .18 : EXTRACT_SECONDS) : (filtering&&!reduced ? .34 : 0);
+    const duration=phase==='extract' ? EXTRACT_SECONDS : (filtering ? .34 : 0);
     elapsed+=Math.min(dt,.05);
     const progress=duration?smooth(elapsed/duration):1;
     const finished=(filtering||phase==='extract')&&progress===1&&!announced;
@@ -113,8 +114,8 @@ function createStageMotionClock(initialPhase:StageProps['phase']){
 
 function createRailMotion(initial:number){
   let position=initial,from=initial,destination=initial,elapsed=0,duration=0;
-  return {step(goal:number,dt:number,dragging:boolean,reduced:boolean):[number,boolean]{
-    if(dragging||reduced){
+  return {step(goal:number,dt:number,dragging:boolean):[number,boolean]{
+    if(dragging){
       position=destination=goal;duration=0;
     }else{
       if(goal!==destination){
@@ -167,8 +168,7 @@ function slideDepth(i:number,position:number,count:number,orbit:number,circular:
   return {slot,z:-slot*PITCH+approach};
 }
 
-function updateSpring(lifts:Float32Array,velocities:Float32Array,i:number,goal:number,dt:number,reduced:boolean){
-  if(reduced){lifts[i]=goal;velocities[i]=0;return}
+function updateSpring(lifts:Float32Array,velocities:Float32Array,i:number,goal:number,dt:number){
   const speed=12,damping=.76,omega=speed*Math.sqrt(1-damping*damping);
   const offset=lifts[i]-goal,v=velocities[i],decay=Math.exp(-speed*damping*dt);
   const c=Math.cos(omega*dt),s=Math.sin(omega*dt);
@@ -232,7 +232,17 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     const root=host.current;if(!root||!count)return;
     const camera=new THREE.PerspectiveCamera(13,1,.6,130);
     const cards=Array.from(root.querySelectorAll<HTMLDivElement>('[data-dom-slot]'));
-    const rails=Array.from(root.querySelectorAll<SVGPolygonElement>('[data-rail]'));
+    const rails=Array.from(root.querySelectorAll<SVGPolygonElement>('[data-rail]'),polygon=>{
+      const face=Number(polygon.dataset.rail),side=Number(polygon.dataset.side);
+      const belt=face===-1,cap=face===-2;
+      const section=cap?guideProfile:belt?
+        [[-conveyorTrack.width/2,conveyorTrack.topY],[conveyorTrack.width/2,conveyorTrack.topY]]:
+        [guideProfile[face],guideProfile[face+1]];
+      const setback=belt ? .20 : 0,front=RAIL_FRONT-setback,rear=RAIL_REAR+setback;
+      const vertices=cap?section.map(p=>[...p,front]):
+        [[...section[0],front],[...section[0],rear],[...section[1],rear],[...section[1],front]];
+      return {polygon,points:vertices.map(([x,y,z])=>[side*(conveyorTrack.x+x),y,z])};
+    });
     const belts=Array.from(root.querySelectorAll<SVGPathElement>('[data-belt]'));
     const optical=root.closest<HTMLElement>('.optical');
     const cover=root.querySelector<HTMLElement>('[data-front-cover]');
@@ -244,7 +254,7 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     const rail=createRailMotion(selected);
     const clock=createStageMotionClock(live.current.phase);
     let phaseStart=props.started.current||performance.now(),firstPaint=0,announced=false,lastExtract=-1;
-    let beltPose='';
+    let guidePose='',beltPose='';
     const frames=stageFrames(tick,()=>!!live.current.suspended,()=>{
       const id=press.current?.id;
       press.current=null;hover.current=-1;drag.current=0;
@@ -275,20 +285,19 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         target=circular?target+(state.direction<0?d-state.items.length:d):state.index;selected=state.index;hover.current=-1;
       }
       const elapsed=(now-phaseStart)/1000;
-      const intro=state.phase==='enter'&&!state.reduced;
+      const intro=state.phase==='enter';
       const orbit=intro?smooth(elapsed/INTRO_SECONDS):1;
-      const {lift:filterLift,extract,finished}=clock.step(state.phase,dt,state.reduced);
-      const spatialExtract=state.reduced?0:extract;
+      const {lift:filterLift,extract,finished}=clock.step(state.phase,dt);
       if(lastExtract!==extract){
         optical?.style.setProperty('--extract-progress',String(extract));lastExtract=extract;
       }
       const rawGoal=target+drag.current;
       const goal=circular?rawGoal:clamp(rawGoal,0,count-1);
-      const [position,moving]=rail.step(goal,dt,!!press.current?.moved,state.reduced);
+      const [position,moving]=rail.step(goal,dt,!!press.current?.moved);
       atFocus.current=Math.abs(position-target)<.02;
       let springMoving=false;
       const active=circular?mod(target,count):target,activeZ=slideDepth(active,position,count,orbit,circular).z;
-      poseCamera(camera,w,h,state.introWidth,state.introOrigin,orbit,spatialExtract,activeZ);
+      poseCamera(camera,w,h,state.introWidth,state.introOrigin,orbit,extract,activeZ);
       if(!firstPaint)firstPaint=now;
       const coverOpacity=intro?1-smooth(Math.min(elapsed-.09,(now-firstPaint)/1000)/.23):0;
       showCover(cover,coverOpacity);
@@ -304,40 +313,38 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         card.style.transform=plateTransform(camera,w,h,z+.106);
         const offset=Math.round(slot+position-target);
         const accessible=state.phase==='browse'&&(offset!==0||openableSlot(state,i));
-        const lift=isActive&&accessible&&hover.current===i&&!press.current&&!state.reduced?1:0;
-        updateSpring(lifts,velocities,i,lift,dt,state.reduced);
+        const lift=isActive&&accessible&&hover.current===i&&!press.current?1:0;
+        updateSpring(lifts,velocities,i,lift,dt);
         if(Math.abs(lifts[i]-lift)>.0001||Math.abs(velocities[i])>.001)springMoving=true;
-        const raise=3.5*lifts[i]+(isActive?spatialExtract*249:0)+filterLift*800;
+        const raise=3.5*lifts[i]+(isActive?extract*249:0)+filterLift*800;
         panels[i].style.transform='translateY('+(-raise)+'px) rotate('+(1.35*lifts[i])+'deg)';
         card.dataset.offset=String(offset);
         card.style.cursor=accessible?'pointer':'grab';
       });
-      rails.forEach((r,i)=>{
-        const side=i<6?-1:1,part=i%6;
-        const section=[[1.54,-.16],[2.477,-.16],[2.477,.19],[2.57,.19],[2.57,-.39],[1.54,-.39]];
-        const profile=section.map(([x,y])=>[side*x,y]);
-        const beltTop=[[side*(2.269-.156),.149],[side*(2.269+.156),.149]];
-        const line=part===4?beltTop:[profile[part%4],profile[part%4+1]];
-        const face=part===5?profile.map(p=>[...p,RAIL_FRONT]):
-          [[...line[0],RAIL_FRONT],[...line[0],RAIL_REAR],[...line[1],RAIL_REAR],[...line[1],RAIL_FRONT]];
-        r.setAttribute('points',face.map(p=>{const q=project(p[0],p[1],p[2],w,h);return q.x+','+q.y}).join(' '));
-        r.style.opacity=String(smooth((orbit-.14)/.56));
-      });
-      const nextBeltPose=[w,h,position,orbit,spatialExtract].join('/');
+      const nextGuidePose=[w,h,orbit,extract,activeZ*extract].join('/');
+      if(nextGuidePose!==guidePose){
+        guidePose=nextGuidePose;
+        rails.forEach(({polygon,points})=>{
+          polygon.setAttribute('points',points.map(([x,y,z])=>{const q=project(x,y,z,w,h);return q.x+','+q.y}).join(' '));
+          polygon.style.opacity=String(smooth((orbit-.14)/.56));
+        });
+      }
+      const nextBeltPose=[w,h,position,orbit,extract].join('/');
       if(nextBeltPose!==beltPose){
         beltPose=nextBeltPose;
         const spacing=.178,beltOffset=mod(position*PITCH,spacing);
         belts.forEach((belt,i)=>{
           const side=i===0?-1:1,marks:string[]=[];
           for(let z=RAIL_REAR+.2+beltOffset;z<RAIL_FRONT-.2;z+=spacing){
-            const a=project(side*(2.269-.156),.149,z,w,h),b=project(side*(2.269+.156),.149,z,w,h);
+            const a=project(side*(conveyorTrack.x-conveyorTrack.width/2),conveyorTrack.topY,z,w,h);
+            const b=project(side*(conveyorTrack.x+conveyorTrack.width/2),conveyorTrack.topY,z,w,h);
             marks.push('M'+a.x+','+a.y+'L'+b.x+','+b.y);
           }
           belt.setAttribute('d',marks.join(''));
           belt.style.opacity=String(smooth((orbit-.14)/.56));
         });
       }
-      const ready=state.phase==='browse'||state.phase==='enter'&&(state.reduced||elapsed>=INTRO_SECONDS&&coverOpacity===0);
+      const ready=state.phase==='browse'||state.phase==='enter'&&elapsed>=INTRO_SECONDS&&coverOpacity===0;
       if(!announced&&ready){announced=true;state.onReady()}
       if(finished){
         if(state.phase==='extract')state.onExtractEnd();
@@ -373,10 +380,15 @@ function StillStage(props: StageProps & {started:IntroClock}) {
           else if(atFocus.current&&slot%props.items.length===props.index&&openableSlot(props,slot))props.onOpen();
         }}}}>
     <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>
-      {[-1,1].map(side=><g key={side}>
-        {['#9da9ad','#849095','#d2dadd','#768185','#69737a','#879498'].map((color,i)=><polygon key={i} data-rail="" fill={color}/>)}
-        <path data-belt="" fill="none" stroke="#91a1ab" strokeWidth="1.5"/>
-      </g>)}
+      {[-1,1].map(side=>{
+        const faces=guideFinish.map((_,i)=>i);
+        if(side<0)faces.reverse();
+        return <g key={side}>{faces.map(i=><g key={i}>
+          <polygon data-rail={i} data-side={side} fill={guideFinish[i]}/>
+          {i===7&&<><polygon data-rail={-1} data-side={side} fill="#657079"/>
+            <path data-belt="" fill="none" stroke="#91a1ab" strokeWidth="1.5"/></>}
+        </g>)}<polygon data-rail={-2} data-side={side} fill="#879498"/></g>;
+      })}
     </svg>
     {Array.from({length:count},(_,i)=>{const item=props.items[i%props.items.length];
       const graphicScale=archiveGraphicScale(item.image);
@@ -633,9 +645,8 @@ export default function ArchiveStage(props: StageProps) {
       if(state.suspended||!frameW||!frameH)return false;
       if(items!==state.items)replaceSlides(state);
       if(!prepared)return false;
-      const {lift,extract,finished}=clock.step(state.phase,dt,state.reduced);
+      const {lift,extract,finished}=clock.step(state.phase,dt);
       const extracting=state.phase==='extract',filtering=state.phase==='filter-out'||state.phase==='filter-in';
-      const cameraExtract=state.reduced?0:extract;
       if(needsPick){
         needsPick=false;
         const slot=pick(pointerX,pointerY);
@@ -654,16 +665,16 @@ export default function ArchiveStage(props: StageProps) {
       const rawGoal=target+dragOffset;
       const goal=circular?rawGoal:clamp(rawGoal,0,total-1);
       const old=position;
-      [position]=rail.step(goal,dt,dragId!==null,state.reduced);
+      [position]=rail.step(goal,dt,dragId!==null);
       let lifting=false;
       for(let i=0;i<lifts.length;i++){
-        const next=!state.reduced&&state.phase==='browse'&&i===hoverSlot&&dragId===null&&(i!==activeSlot||openableSlot(state,i))?1:0;
+        const next=state.phase==='browse'&&i===hoverSlot&&dragId===null&&(i!==activeSlot||openableSlot(state,i))?1:0;
         const before=lifts[i];
-        updateSpring(lifts,velocities,i,next,dt,state.reduced);
+        updateSpring(lifts,velocities,i,next,dt);
         if(Math.abs(before-lifts[i])>.0001||Math.abs(velocities[i])>.001)lifting=true;
       }
       const time=(now-phaseStart)/1000;
-      const intro=state.phase==='enter'&&!state.reduced;
+      const intro=state.phase==='enter';
       const orbit=intro?smooth(time/INTRO_SECONDS):1;
       const pose=intro?(orbit===0?'front':'orbit'):state.phase;
       if(canvas.dataset.pose!==pose)canvas.dataset.pose=pose;
@@ -687,10 +698,10 @@ export default function ArchiveStage(props: StageProps) {
         if(group.position.z!==z||lifting||extracting||filtering)renderer.shadowMap.needsUpdate=true;
         setSlideActive(group,focusCoverage(depth));
         group.position.z=z;
-        setSlideLift(group,lifts[i]*.035+(i===activeSlot?cameraExtract*2.49:0)+lift*16,lifts[i]*.0235);
+        setSlideLift(group,lifts[i]*.035+(i===activeSlot?extract*2.49:0)+lift*16,lifts[i]*.0235);
       }
       const activeZ=slideDepth(activeSlot,position,total,orbit,circular).z;
-      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,cameraExtract,activeZ);
+      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,extract,activeZ);
       focusPlane.set(0,CARD_Y,state.phase==='browse'?0:activeZ);
       lens.render(scene,camera,focusPlane,orbit);
       if(extracting)shell?.style.setProperty('--extract-progress',String(extract));

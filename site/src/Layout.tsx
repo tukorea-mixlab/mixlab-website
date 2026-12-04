@@ -5,7 +5,7 @@ import { HeaderSearch } from './SiteSearch';
 const classicMenu:Record<Section,string> = {about:'/aboutus', people:'/people', project:'/project', contact:'/qna'};
 type HeaderProps = {section?:Section; reading:boolean; entries:Entry[]} & (
   {mode:'classic'} |
-  {mode:'archive'; projects:Slide[]; onHome:()=>void; onSection:(section:Section)=>void; onToggle:()=>void; reduced:boolean; onToggleMotion?:()=>void}
+  {mode:'archive'; projects:Slide[]; onHome:()=>void; onSection:(section:Section)=>void; onToggle:()=>void}
 );
 
 export function Header(props:HeaderProps) {
@@ -28,10 +28,6 @@ export function Header(props:HeaderProps) {
             } : undefined}>{item.id==='project' ? 'Project' : item.name}</a>)}
         </nav>}
       <div className="op-head-tools">
-        {interactive && !props.reading && props.onToggleMotion &&
-          <button className="op-motion glass" type="button" onClick={props.onToggleMotion}>
-            {props.reduced?'모션 켜기':'모션 줄이기'}
-          </button>}
         <HeaderSearch entries={props.entries} archiveProjects={interactive ? props.projects : undefined}/>
         {!props.reading &&
         <button type="button" role="switch" aria-label="3D 모드" aria-checked={interactive}
