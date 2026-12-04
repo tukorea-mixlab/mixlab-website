@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { archiveGraphicScale,frameAccentStrength,frameStock } from './archiveContent';
 import { createArchiveFocus } from './ArchiveFocus';
-import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
+import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setConveyorPosition, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
 
 type ArchiveItem = { id: string; title: string; image: string; color: string; label: string };
 type IntroClock={current:number};
@@ -11,7 +11,7 @@ type IntroOrigin={x:number;y:number;width:number;height:number};
 type StageProps = {
   items: ArchiveItem[];
   index: number;
-  phase: 'enter' | 'browse' | 'extract';
+  phase: 'enter' | 'browse' | 'extract' | 'filter-out' | 'filter-in';
   direction: number;
   reduced: boolean;
   introWidth?: number;
@@ -22,8 +22,10 @@ type StageProps = {
   openableId?: string;
   suspended?: boolean;
   onMove: (delta: number) => void;
-  onOpen: (offset?: number) => void;
+  onOpen: () => void;
   onReady: () => void;
+  onExtractEnd: () => void;
+  onFilterPhaseEnd: () => void;
 };
 
 const clamp = THREE.MathUtils.clamp;
@@ -58,7 +60,7 @@ function stageFrames(draw:(now:number,dt:number)=>boolean, suspended:()=>boolean
 
 function useStageWake(props:StageProps){
   const wake=useRef<(()=>void)|null>(null);
-  useLayoutEffect(()=>{wake.current?.()},[props.index,props.phase,props.direction,props.reduced,props.canOpen,props.openableId,props.introOrigin,props.introWidth,props.suspended]);
+  useLayoutEffect(()=>{wake.current?.()},[props.items,props.index,props.phase,props.direction,props.reduced,props.canOpen,props.openableId,props.introOrigin,props.introWidth,props.suspended]);
   return wake;
 }
 
@@ -91,6 +93,40 @@ const RAIL_FRONT=3.05,RAIL_REAR=-18.15;
 const RAIL_CENTER=(RAIL_FRONT+RAIL_REAR)/2;
 const INTRO_SECONDS=1.2;
 const EXTRACT_SECONDS=.60;
+
+// An idle stage has no animation clock. Advance only when it can actually draw,
+// so shader compilation or a slow frame cannot skip the entire interaction.
+function createStageMotionClock(initialPhase:StageProps['phase']){
+  let last=initialPhase,elapsed=0,announced=false;
+  return {step(phase:StageProps['phase'],dt:number,reduced:boolean){
+    if(phase!==last){last=phase;elapsed=0;announced=false}
+    const filtering=phase==='filter-out'||phase==='filter-in';
+    const duration=phase==='extract' ? (reduced ? .18 : EXTRACT_SECONDS) : (filtering&&!reduced ? .34 : 0);
+    elapsed+=Math.min(dt,.05);
+    const progress=duration?smooth(elapsed/duration):1;
+    const finished=(filtering||phase==='extract')&&progress===1&&!announced;
+    if(finished)announced=true;
+    return {lift:filtering?(phase==='filter-out'?progress:1-progress):0,
+      extract:phase==='extract'?progress:0,finished};
+  }};
+}
+
+function createRailMotion(initial:number){
+  let position=initial,from=initial,destination=initial,elapsed=0,duration=0;
+  return {step(goal:number,dt:number,dragging:boolean,reduced:boolean):[number,boolean]{
+    if(dragging||reduced){
+      position=destination=goal;duration=0;
+    }else{
+      if(goal!==destination){
+        from=position;destination=goal;elapsed=0;
+        duration=clamp(.42*Math.sqrt(Math.abs(destination-from)),.16,.66);
+      }
+      elapsed+=Math.min(dt,.05);
+      position=elapsed>=duration?destination:lerp(from,destination,smooth(elapsed/duration));
+    }
+    return [position,position!==goal];
+  }};
+}
 const sweepBackground='radial-gradient(ellipse at center,#d5e0e4,#c6d6dd)';
 const frameUrl=(stock:string)=>'/media/railphoto/'+stock+'.webp';
 
@@ -102,11 +138,6 @@ function openableSlot(state:StageProps,slot:number){
 const focusCoverage=(depth:number)=>clamp(1-Math.abs(depth),0,1);
 function requestMove(state:StageProps,delta:number){
   if(state.items.length>1&&(state.circular||state.index+delta>=0&&state.index+delta<state.items.length))state.onMove(delta);
-}
-function clickOffset(slot:number,active:number,count:number,circular:boolean){
-  if(!circular)return slot-active;
-  const d=mod(slot-active,count);
-  return d>count/2?d-count:d;
 }
 function poseCamera(camera:THREE.PerspectiveCamera,w:number,h:number,introWidth:number|undefined,origin:IntroOrigin|undefined,orbit:number,extract:number,activeZ:number){
   const aspect=w/h;
@@ -191,7 +222,9 @@ function StillStage(props: StageProps & {started:IntroClock}) {
   const live=useRef(props);live.current=props;
   const wake=useStageWake(props);
   const press=useRef<{x:number;y:number;id:number;moved:boolean}|null>(null);
-  const hover=useRef(-1),drag=useRef(0),pickedOffset=useRef<number|null>(null);
+  const hover=useRef(-1),drag=useRef(0);
+  const focusNeighbor=useRef<((offset:number)=>void)|null>(null);
+  const atFocus=useRef(false);
   const circular=props.circular===true && props.items.length>1;
   const count=physicalCount(props.items.length,circular);
   const contentKey=JSON.stringify(props.items.map(i=>[i.id,i.image,i.color,i.label]));
@@ -200,19 +233,28 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     const camera=new THREE.PerspectiveCamera(13,1,.6,130);
     const cards=Array.from(root.querySelectorAll<HTMLDivElement>('[data-dom-slot]'));
     const rails=Array.from(root.querySelectorAll<SVGPolygonElement>('[data-rail]'));
+    const belts=Array.from(root.querySelectorAll<SVGPathElement>('[data-belt]'));
+    const optical=root.closest<HTMLElement>('.optical');
     const cover=root.querySelector<HTMLElement>('[data-front-cover]');
     const accents=cards.map(card=>card.querySelector<HTMLImageElement>('[data-accent]')!);
     const panels=cards.map(card=>card.querySelector<HTMLElement>('[data-panel]')!);
     const lifts=new Float32Array(count),velocities=new Float32Array(count);
     let dead=false,prepared=false;
-    let selected=live.current.index,target=selected,position=selected,lastPhase=live.current.phase;
-    let phaseStart=props.started.current||performance.now(),firstPaint=0,announced=false;
+    let selected=live.current.index,target=selected,lastPhase=live.current.phase;
+    const rail=createRailMotion(selected);
+    const clock=createStageMotionClock(live.current.phase);
+    let phaseStart=props.started.current||performance.now(),firstPaint=0,announced=false,lastExtract=-1;
+    let beltPose='';
     const frames=stageFrames(tick,()=>!!live.current.suspended,()=>{
       const id=press.current?.id;
       press.current=null;hover.current=-1;drag.current=0;
       if(id!==undefined&&root.hasPointerCapture(id))root.releasePointerCapture(id);
     });
     wake.current=frames.wake;
+    focusNeighbor.current=offset=>{
+      target+=offset;selected=mod(target,live.current.items.length);hover.current=-1;atFocus.current=false;
+      requestMove(live.current,offset);frames.wake();
+    };
     const photo=live.current.items[selected];
     const sources=[frameUrl(frameStock(photo,true)),frameUrl(frameStock(photo,false)),photo.image].filter(Boolean);
     Promise.all(sources.map(src=>{const img=new Image();img.src=src;return img.decode().catch(()=>{})})).then(()=>{
@@ -228,23 +270,25 @@ function StillStage(props: StageProps & {started:IntroClock}) {
       const state=live.current,w=root!.clientWidth,h=root!.clientHeight;
       if(!w||!h)return false;
       if(state.phase!==lastPhase){lastPhase=state.phase;phaseStart=now}
-      if(state.phase==='extract'&&pickedOffset.current!==null){
-        target+=pickedOffset.current;pickedOffset.current=null;selected=state.index;hover.current=-1;
-      }else if(state.index!==selected){
+      if(state.index!==selected){
         const d=mod(state.index-selected,state.items.length);
         target=circular?target+(state.direction<0?d-state.items.length:d):state.index;selected=state.index;hover.current=-1;
       }
       const elapsed=(now-phaseStart)/1000;
       const intro=state.phase==='enter'&&!state.reduced;
       const orbit=intro?smooth(elapsed/INTRO_SECONDS):1;
-      const extract=state.phase==='extract'?(state.reduced?1:smooth(elapsed/EXTRACT_SECONDS)):0;
+      const {lift:filterLift,extract,finished}=clock.step(state.phase,dt,state.reduced);
+      const spatialExtract=state.reduced?0:extract;
+      if(lastExtract!==extract){
+        optical?.style.setProperty('--extract-progress',String(extract));lastExtract=extract;
+      }
       const rawGoal=target+drag.current;
       const goal=circular?rawGoal:clamp(rawGoal,0,count-1);
-      const moving=Math.abs(position-goal)>.001;
-      position=!moving||state.reduced?goal:lerp(position,goal,1-Math.exp(-11*dt));
+      const [position,moving]=rail.step(goal,dt,!!press.current?.moved,state.reduced);
+      atFocus.current=Math.abs(position-target)<.02;
       let springMoving=false;
       const active=circular?mod(target,count):target,activeZ=slideDepth(active,position,count,orbit,circular).z;
-      poseCamera(camera,w,h,state.introWidth,state.introOrigin,orbit,extract,activeZ);
+      poseCamera(camera,w,h,state.introWidth,state.introOrigin,orbit,spatialExtract,activeZ);
       if(!firstPaint)firstPaint=now;
       const coverOpacity=intro?1-smooth(Math.min(elapsed-.09,(now-firstPaint)/1000)/.23):0;
       showCover(cover,coverOpacity);
@@ -258,31 +302,52 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         accents[i].style.opacity=String(focusCoverage(slot)*frameAccentStrength(state.items[i%state.items.length]));
         card.style.zIndex=String(Math.round(20-slot*2));
         card.style.transform=plateTransform(camera,w,h,z+.106);
-        const accessible=openableSlot(state,i)&&state.phase==='browse';
-        const lift=accessible&&hover.current===i&&!press.current?1:0;
+        const offset=Math.round(slot+position-target);
+        const accessible=state.phase==='browse'&&(offset!==0||openableSlot(state,i));
+        const lift=isActive&&accessible&&hover.current===i&&!press.current&&!state.reduced?1:0;
         updateSpring(lifts,velocities,i,lift,dt,state.reduced);
         if(Math.abs(lifts[i]-lift)>.0001||Math.abs(velocities[i])>.001)springMoving=true;
-        panels[i].style.transform='translateY('+(-3.5*lifts[i]-(isActive?extract*249:0))+'px) rotate('+(1.35*lifts[i])+'deg)';
-        card.dataset.offset=String(clickOffset(i,active,count,circular));
+        const raise=3.5*lifts[i]+(isActive?spatialExtract*249:0)+filterLift*800;
+        panels[i].style.transform='translateY('+(-raise)+'px) rotate('+(1.35*lifts[i])+'deg)';
+        card.dataset.offset=String(offset);
         card.style.cursor=accessible?'pointer':'grab';
       });
       rails.forEach((r,i)=>{
         const side=i<6?-1:1,part=i%6;
-        const section=[[1.54,-.25],[2.32,-.25],[2.32,.19],[2.57,.19],[2.57,-.39],[1.54,-.39]];
+        const section=[[1.54,-.16],[2.477,-.16],[2.477,.19],[2.57,.19],[2.57,-.39],[1.54,-.39]];
         const profile=section.map(([x,y])=>[side*x,y]);
-        const runner=[[side*(1.82-.14),-.075],[side*(1.82+.14),-.075]];
-        const line=part===4?runner:[profile[part%4],profile[part%4+1]];
+        const beltTop=[[side*(2.269-.156),.149],[side*(2.269+.156),.149]];
+        const line=part===4?beltTop:[profile[part%4],profile[part%4+1]];
         const face=part===5?profile.map(p=>[...p,RAIL_FRONT]):
           [[...line[0],RAIL_FRONT],[...line[0],RAIL_REAR],[...line[1],RAIL_REAR],[...line[1],RAIL_FRONT]];
         r.setAttribute('points',face.map(p=>{const q=project(p[0],p[1],p[2],w,h);return q.x+','+q.y}).join(' '));
         r.style.opacity=String(smooth((orbit-.14)/.56));
       });
-      if(!announced&&state.phase!=='extract'&&(!intro||elapsed>=INTRO_SECONDS&&coverOpacity===0)){announced=true;state.onReady()}
-      return moving||springMoving||intro&&!announced||state.phase==='extract'&&extract<1;
+      const nextBeltPose=[w,h,position,orbit,spatialExtract].join('/');
+      if(nextBeltPose!==beltPose){
+        beltPose=nextBeltPose;
+        const spacing=.178,beltOffset=mod(position*PITCH,spacing);
+        belts.forEach((belt,i)=>{
+          const side=i===0?-1:1,marks:string[]=[];
+          for(let z=RAIL_REAR+.2+beltOffset;z<RAIL_FRONT-.2;z+=spacing){
+            const a=project(side*(2.269-.156),.149,z,w,h),b=project(side*(2.269+.156),.149,z,w,h);
+            marks.push('M'+a.x+','+a.y+'L'+b.x+','+b.y);
+          }
+          belt.setAttribute('d',marks.join(''));
+          belt.style.opacity=String(smooth((orbit-.14)/.56));
+        });
+      }
+      const ready=state.phase==='browse'||state.phase==='enter'&&(state.reduced||elapsed>=INTRO_SECONDS&&coverOpacity===0);
+      if(!announced&&ready){announced=true;state.onReady()}
+      if(finished){
+        if(state.phase==='extract')state.onExtractEnd();
+        else if(state.phase==='filter-out'||state.phase==='filter-in')state.onFilterPhaseEnd();
+      }
+      return moving||springMoving||intro&&!announced||!finished&&(state.phase==='extract'||state.phase==='filter-out'||state.phase==='filter-in');
     }
     const observer=new ResizeObserver(frames.wake);
     observer.observe(root);
-    return ()=>{dead=true;wake.current=null;frames.dispose();observer.disconnect()};
+    return ()=>{dead=true;wake.current=null;focusNeighbor.current=null;frames.dispose();observer.disconnect()};
   },[count,contentKey,circular,props.started,wake]);
   if(!count)return null;
   return <div ref={host} data-archive-fallback="true" style={{position:'absolute',inset:0,background:sweepBackground,touchAction:'pan-y',overflow:'hidden',cursor:'grab'}}
@@ -302,8 +367,17 @@ function StillStage(props: StageProps & {started:IntroClock}) {
       const dx=e.clientX-p.x,dy=e.clientY-p.y;
       if(Math.abs(dx)>24&&Math.abs(dx)>Math.abs(dy)*.8)requestMove(props,dx>0?1:-1);
       else if(!p.moved&&Math.hypot(dx,dy)<10){const leaf=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-dom-slot]');
-        if(leaf&&openableSlot(props,Number(leaf.dataset.domSlot))){const offset=Number(leaf.dataset.offset);pickedOffset.current=offset;props.onOpen(offset)}}}}>
-    <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>{Array.from({length:12},(_,i)=>['#9da9ad','#849095','#d2dadd','#768185','#bac7cc','#879498'][i%6]).map((c,i)=><polygon key={i} data-rail="" fill={c}/>)}</svg>
+        if(leaf&&e.currentTarget.contains(leaf)){
+          const offset=Number(leaf.dataset.offset),slot=Number(leaf.dataset.domSlot);
+          if(offset)focusNeighbor.current?.(offset);
+          else if(atFocus.current&&slot%props.items.length===props.index&&openableSlot(props,slot))props.onOpen();
+        }}}}>
+    <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>
+      {[-1,1].map(side=><g key={side}>
+        {['#9da9ad','#849095','#d2dadd','#768185','#69737a','#879498'].map((color,i)=><polygon key={i} data-rail="" fill={color}/>)}
+        <path data-belt="" fill="none" stroke="#91a1ab" strokeWidth="1.5"/>
+      </g>)}
+    </svg>
     {Array.from({length:count},(_,i)=>{const item=props.items[i%props.items.length];
       const graphicScale=archiveGraphicScale(item.image);
       const printSize=(graphicScale??1)*100+'%';
@@ -338,12 +412,10 @@ export default function ArchiveStage(props: StageProps) {
     let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>setStartRenderer(true))});
     return ()=>cancelAnimationFrame(frame);
   },[]);
-  const itemKey = JSON.stringify(props.items.map(i => [i.id, i.title, i.image, i.color, i.label]));
-
   useEffect(() => {
     if (!startRenderer || fallback || !host.current || !live.current.items.length) return;
     const container=host.current;
-    const items=live.current.items;
+    let items=live.current.items;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer=new THREE.WebGLRenderer({antialias:true, alpha:false, powerPreference:'high-performance'});
@@ -423,8 +495,8 @@ export default function ArchiveStage(props: StageProps) {
     const holder=createHolder(RAIL_FRONT-RAIL_REAR);
     holder.position.z=RAIL_CENTER;
     scene.add(holder);
-    const circular=live.current.circular===true && items.length>1;
-    const total=physicalCount(items.length,circular);
+    let circular=live.current.circular===true && items.length>1;
+    let total=physicalCount(items.length,circular);
     const leaves=new Map<number,THREE.Group>();
     const ray=new THREE.Raycaster();
     const mouse=new THREE.Vector2(3,3);
@@ -433,9 +505,12 @@ export default function ArchiveStage(props: StageProps) {
     const focusPlane=new THREE.Vector3();
     let dirty=true,disposed=false,dragId:number|null=null,dragX=0,dragY=0,dragOffset=0,hoverSlot=-1;
     let pointerX=0,pointerY=0,needsPick=false;
-    let pickedOffset:number|null=null,dragged=false;
-    const lifts=new Float32Array(total),velocities=new Float32Array(total);
+    let dragStart=0,dragged=false;
+    let lifts=new Float32Array(total),velocities=new Float32Array(total);
     let position=live.current.index,target=position,selected=live.current.index,activeSlot=-1;
+    let rail=createRailMotion(position);
+    const clock=createStageMotionClock(live.current.phase);
+    const shell=container.closest<HTMLElement>('.optical');
     let lastPhase=live.current.phase,phaseStart=started.current||performance.now();
     let announced=false,prepared=false,firstPaint=0,frameW=0,frameH=0;
     const frames=stageFrames(tick,()=>!!live.current.suspended,()=>{
@@ -455,18 +530,32 @@ export default function ArchiveStage(props: StageProps) {
       }
       return group;
     }
-    activeSlot=selected;
-    setSlideActive(ensureSlide(activeSlot),true);
-    const preload=[selected,selected+1,selected-1].filter(i=>circular||i>=0&&i<total);
-    const ready=preload.map(i=>whenSlideReady(ensureSlide(circular?mod(i,total):i)));
-    // Start visible prints together. Off-camera members do not need decoded 4K frame buffers.
-    for(let i=0;i<total;i++){
-      const {slot}=slideDepth(i,selected,total,1,circular);
-      if(slot>=-1.65&&slot<=5.1)ensureSlide(i);
+    function prepareSlides(){
+      const loading=items;
+      activeSlot=selected;
+      setSlideActive(ensureSlide(activeSlot),true);
+      const ready:Promise<void>[]=[];
+      for(let i=0;i<total;i++){
+        const {slot}=slideDepth(i,selected,total,1,circular);
+        if(slot>=-1.65&&slot<=5.1)ready.push(whenSlideReady(ensureSlide(i)));
+      }
+      prepared=false;
+      Promise.all(ready).then(()=>{
+        if(!disposed&&items===loading){prepared=true;invalidate()}
+      });
     }
-    Promise.all(ready).then(()=>{
-      if(!disposed){prepared=true;invalidate()}
-    });
+    function replaceSlides(state:StageProps){
+      const previous=Array.from(leaves.values());
+      leaves.clear();
+      items=state.items;circular=state.circular===true&&items.length>1;total=physicalCount(items.length,circular);
+      selected=state.index;target=position=selected;rail=createRailMotion(position);
+      lifts=new Float32Array(total);velocities=new Float32Array(total);
+      dragOffset=0;hoverSlot=-1;needsPick=false;
+      prepareSlides();
+      for(const group of previous){scene.remove(group);disposeSlide(group)}
+      renderer.shadowMap.needsUpdate=true;
+    }
+    prepareSlides();
     function size(){
       const w=container.clientWidth,h=container.clientHeight;
       if(!w||!h||live.current.suspended)return;
@@ -494,11 +583,11 @@ export default function ArchiveStage(props: StageProps) {
       let node: THREE.Object3D | null=first.object;
       while(node && node.userData.archiveSlot===undefined)node=node.parent;
       const slot=node?.userData.archiveSlot ?? -1;
-      return openableSlot(live.current,slot)?slot:-1;
+      return slot;
     }
     function down(e:PointerEvent){
       if(!e.isPrimary || e.button!==0 || dragId!==null || live.current.phase!=='browse')return;
-      dragId=e.pointerId;dragX=e.clientX;dragY=e.clientY;dragOffset=0;dragged=false;
+      dragId=e.pointerId;dragX=e.clientX;dragY=e.clientY;dragStart=position-target;dragOffset=dragStart;dragged=false;
       needsPick=false;invalidate();
       canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';
     }
@@ -506,7 +595,7 @@ export default function ArchiveStage(props: StageProps) {
       if(dragId!==null && e.pointerId===dragId){
         const dx=e.clientX-dragX;
         if(Math.hypot(dx,e.clientY-dragY)>=10)dragged=true;
-        dragOffset=clamp(dx/Math.max(110,Math.min(230,frameW*.18)),-1,1);
+        if(dragged)dragOffset=dragStart+clamp(dx/Math.max(110,Math.min(230,frameW*.18)),-1,1);
         invalidate();
       } else if(e.isPrimary && live.current.phase==='browse'){
         pointerX=e.clientX;pointerY=e.clientY;needsPick=true;frames.wake();
@@ -522,8 +611,14 @@ export default function ArchiveStage(props: StageProps) {
       else if(!dragged&&Math.hypot(dx,dy)<10){
         const slot=pick(e.clientX,e.clientY);
         if(slot>=0){
-          pickedOffset=clickOffset(slot,activeSlot,total,circular);
-          live.current.onOpen(pickedOffset);
+          // Use the physical carriage under the pointer, including repeated copies
+          // of a project in a short circular filter.
+          const offset=Math.round(slideDepth(slot,position,total,1,circular).slot+position-target);
+          if(offset){
+            target+=offset;
+            selected=mod(target,items.length);
+            requestMove(live.current,offset);
+          }else if(Math.abs(position-target)<.02&&live.current.index===selected&&openableSlot(live.current,slot))live.current.onOpen();
         }
       }
     }
@@ -534,21 +629,24 @@ export default function ArchiveStage(props: StageProps) {
     canvas.addEventListener('lostpointercapture',release);
     canvas.addEventListener('pointerleave',leave);canvas.addEventListener('webglcontextlost',contextLost);
     function tick(now:number,dt:number){
-      if(!prepared||live.current.suspended||!frameW||!frameH)return false;
       const state=live.current;
+      if(state.suspended||!frameW||!frameH)return false;
+      if(items!==state.items)replaceSlides(state);
+      if(!prepared)return false;
+      const {lift,extract,finished}=clock.step(state.phase,dt,state.reduced);
+      const extracting=state.phase==='extract',filtering=state.phase==='filter-out'||state.phase==='filter-in';
+      const cameraExtract=state.reduced?0:extract;
       if(needsPick){
         needsPick=false;
         const slot=pick(pointerX,pointerY);
         if(slot!==hoverSlot){hoverSlot=slot;dirty=true}
-        canvas.style.cursor=slot>=0?'pointer':'grab';
+        canvas.style.cursor=slot>=0&&(slot!==activeSlot||openableSlot(state,slot))?'pointer':'grab';
       }
       if(lastPhase!==state.phase){
         lastPhase=state.phase;phaseStart=now;dirty=true;
         renderer.shadowMap.needsUpdate=true;
       }
-      if(state.phase==='extract'&&pickedOffset!==null){
-        target+=pickedOffset;pickedOffset=null;selected=state.index;hoverSlot=-1;dirty=true;
-      }else if(state.index!==selected){
+      if(state.index!==selected){
         const d=mod(state.index-selected,items.length);
         const step=state.direction<0?d-items.length:state.direction>0?d:(d>items.length/2?d-items.length:d);
         target=circular?target+step:state.index;selected=state.index;hoverSlot=-1;dirty=true;
@@ -556,11 +654,10 @@ export default function ArchiveStage(props: StageProps) {
       const rawGoal=target+dragOffset;
       const goal=circular?rawGoal:clamp(rawGoal,0,total-1);
       const old=position;
-      position=state.reduced?goal:lerp(position,goal,1-Math.exp(-11*dt));
-      if(Math.abs(position-goal)<.001)position=goal;
+      [position]=rail.step(goal,dt,dragId!==null,state.reduced);
       let lifting=false;
       for(let i=0;i<lifts.length;i++){
-        const next=state.phase==='browse'&&i===hoverSlot&&dragId===null&&openableSlot(state,i)?1:0;
+        const next=!state.reduced&&state.phase==='browse'&&i===hoverSlot&&dragId===null&&(i!==activeSlot||openableSlot(state,i))?1:0;
         const before=lifts[i];
         updateSpring(lifts,velocities,i,next,dt,state.reduced);
         if(Math.abs(before-lifts[i])>.0001||Math.abs(velocities[i])>.001)lifting=true;
@@ -570,11 +667,11 @@ export default function ArchiveStage(props: StageProps) {
       const orbit=intro?smooth(time/INTRO_SECONDS):1;
       const pose=intro?(orbit===0?'front':'orbit'):state.phase;
       if(canvas.dataset.pose!==pose)canvas.dataset.pose=pose;
-      const extract=state.phase==='extract'?(state.reduced?1:smooth(time/EXTRACT_SECONDS)):0;
-      const moving=dirty||intro||old!==position||lifting||(state.phase==='extract'&&time<=EXTRACT_SECONDS+.1);
+      const moving=dirty||intro||old!==position||lifting||extracting||filtering;
       if(!moving)return false;
       dirty=false;
       activeSlot=circular?mod(target,total):target;
+      setConveyorPosition(holder,position*PITCH);
       for(let i=0;i<total;i++){
         // Finite sections retain one physical slot per item; projects circulate off-camera.
         const {slot:depth,z}=slideDepth(i,position,total,orbit,circular);
@@ -587,20 +684,22 @@ export default function ArchiveStage(props: StageProps) {
         const keep=(depth>=-3.65&&depth<=7.1)||(circular&&depth>=total-3.65);
         if(!keep&&i!==activeSlot){scene.remove(group);disposeSlide(group);leaves.delete(i);continue}
         if(!group.visible)continue;
-        if(group.position.z!==z||lifting||state.phase==='extract')renderer.shadowMap.needsUpdate=true;
+        if(group.position.z!==z||lifting||extracting||filtering)renderer.shadowMap.needsUpdate=true;
         setSlideActive(group,focusCoverage(depth));
         group.position.z=z;
-        setSlideLift(group,lifts[i]*.035+(i===activeSlot?extract*2.49:0),lifts[i]*.0235);
+        setSlideLift(group,lifts[i]*.035+(i===activeSlot?cameraExtract*2.49:0)+lift*16,lifts[i]*.0235);
       }
       const activeZ=slideDepth(activeSlot,position,total,orbit,circular).z;
-      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,extract,activeZ);
+      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,cameraExtract,activeZ);
       focusPlane.set(0,CARD_Y,state.phase==='browse'?0:activeZ);
       lens.render(scene,camera,focusPlane,orbit);
+      if(extracting)shell?.style.setProperty('--extract-progress',String(extract));
       if(!firstPaint)firstPaint=performance.now();
       const coverOpacity=intro?1-smooth(Math.min(time-.09,(now-firstPaint)/1000)/.23):0;
       showCover(cover,coverOpacity);
       if(!announced&&state.phase!=='extract'&&(!intro||time>=INTRO_SECONDS&&coverOpacity===0)){announced=true;state.onReady()}
-      return position!==goal||lifting||intro&&!announced||state.phase==='extract'&&extract<1;
+      if(finished){if(extracting)state.onExtractEnd();else state.onFilterPhaseEnd()}
+      return position!==goal||lifting||intro&&!announced||(extracting||filtering)&&!finished;
     }
     return ()=>{
       disposed=true;wake.current=null;frames.dispose();observer.disconnect();
@@ -611,7 +710,7 @@ export default function ArchiveStage(props: StageProps) {
       lens.dispose();key.shadow.dispose();stamp.dispose();shadow.geometry.dispose();shadow.material.dispose();
       floor.geometry.dispose();floor.material.dispose();sweepTexture.dispose();disposeArchiveModels();env.dispose();renderer.dispose();canvas.remove();
     };
-  },[itemKey,fallback,props.circular,started,startRenderer,wake]);
+  },[fallback,started,startRenderer,wake]);
   return <div ref={host} data-archive-stage="true" style={{position:'absolute',inset:0,overflow:'hidden',background:sweepBackground}}>{fallback?<StillStage {...props} started={started}/>:<FrontCover title={props.phase==='enter'?props.introTitle:undefined} width={props.introWidth} origin={props.introOrigin} started={started}/>}</div>;
 }
 

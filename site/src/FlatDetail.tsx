@@ -34,6 +34,7 @@ export default function FlatDetail({ item, section, onBack, entries, questionId 
   const faculty = section === 'People' && item.kind === 'director';
   const portfolio = section.toLowerCase().includes('people') || item.id.startsWith('director-') || /교수|연구원/.test(item.label);
   const hasLabel = !contact && !faculty && !!item.label && ![item.title, item.summary, section].some(text => text.toLowerCase() === item.label.toLowerCase());
+  const label = hasLabel && <p className="flat-detail-label">{item.label}</p>;
   return (
     <article className={'flat-detail' + (contact ? ' contact-detail' : portfolio ? ' flat-detail-person' : item.projectTypes ? ' flat-detail-project' : '')}
       data-kind={item.kind} aria-labelledby="flat-detail-title">
@@ -43,8 +44,9 @@ export default function FlatDetail({ item, section, onBack, entries, questionId 
         </button>
         <div className={'flat-detail-columns' + (illustration ? '' : ' flat-detail-text')}>
           <div className="flat-detail-titleblock">
+            {item.projectTypes && label}
             <h1 id="flat-detail-title">{item.title}</h1>
-            {hasLabel && <p className="flat-detail-label">{item.label}</p>}
+            {!item.projectTypes && label}
             {item.summary && item.summary !== item.title && <p className="flat-detail-summary">{item.summary}</p>}
             {faculty && email
               ? <p className="flat-detail-email">{href.slice(7)}</p>

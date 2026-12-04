@@ -400,13 +400,90 @@ export function disposeSlide(group:THREE.Group){
 // outside wall begins at |x|=2.32, outside both the acrylic and its corner screw.
 function guideExtrusion(len:number,side:number){
   const shape=new THREE.Shape(),profile=[[-.54,-.39],[.75,-.39],[.75,.155],[.724,.188],
-    [.531,.188],[.502,.157],[.502,-.075],[.115,-.075],[.115,-.124],
+    [.683,.188],[.657,.155],[.657,-.161],[.240,-.161],[.240,-.075],[.115,-.075],[.115,-.124],
     [.188,-.124],[.188,-.235],[-.188,-.235],[-.188,-.124],[-.115,-.124],[-.115,-.075],
     [-.524,-.075],[-.54,-.092]];
   const p=side>0?profile:profile.map(([x,y])=>[-x,y]).reverse();
   p.forEach(([x,y],i)=>i?shape.lineTo(x,y):shape.moveTo(x,y));shape.closePath();
   const g=new THREE.ExtrudeGeometry(shape,{depth:len-.012,bevelEnabled:true,bevelThickness:.006,bevelSize:.005,bevelSegments:3});
   g.translate(0,0,-(len-.012)/2);return brushedAlongRail(g);
+}
+// Toothed belts run next to the captured T feet, below the bottom of each acrylic plate.
+const beltX=runnerX+.449, pulleyRadius=.125, axleHeight=.008;
+type Drive={links:THREE.InstancedMesh; drums:THREE.Mesh[]; span:number; pitch:number; last:number};
+const drives=new Map<THREE.Group,Drive>();
+const treadMatrix=new THREE.Matrix4();
+function alongAxle(profile:THREE.Shape,width:number){
+  return new THREE.ExtrudeGeometry(profile,{depth:width,bevelEnabled:false,curveSegments:12})
+    .translate(0,0,-width/2).rotateY(-Math.PI/2);
+}
+function acrossRails(geo:THREE.BufferGeometry){
+  return mergeGeometries([geo.clone().translate(-beltX,0,0),geo.translate(beltX,0,0)]);
+}
+function installConveyor(holder:THREE.Group,length:number){
+  const span=length-.40, circumference=2*span+2*Math.PI*pulleyRadius;
+  const count=Math.round(circumference/.178),pitch=circumference/count;
+  const profile=new THREE.Shape(),half=span/2,coreRadius=pulleyRadius-.012;
+  profile.moveTo(-half,coreRadius);profile.lineTo(half,coreRadius);
+  profile.absarc(half,0,coreRadius,Math.PI/2,-Math.PI/2,true);
+  profile.lineTo(-half,-coreRadius);profile.absarc(-half,0,coreRadius,-Math.PI/2,Math.PI/2,true);
+  const core=mesh(geometry('timing belt backing '+length,()=>acrossRails(alongAxle(profile,.303))),dark(),[0,axleHeight,0]);
+  core.castShadow=false;holder.add(core);
+  const rib=new THREE.Shape();
+  rib.moveTo(-pitch*.43,-.015);rib.lineTo(pitch*.43,-.015);rib.lineTo(pitch*.35,.009);
+  rib.lineTo(pitch*.26,.016);rib.lineTo(-pitch*.32,.016);rib.closePath();
+  const links=new THREE.InstancedMesh(geometry('paired timing belt teeth '+length,()=>acrossRails(alongAxle(rib,.312))),
+    material('belt graphite',()=>new THREE.MeshStandardMaterial({color:0x808c95,metalness:.67,roughness:.36})),count);
+  const treadColor=new THREE.Color(0xd4d6d7),spliceColor=new THREE.Color(0xffffff);
+  for(let i=0;i<count;i++)links.setColorAt(i,i%9===0?spliceColor:treadColor);
+  links.name='Conveyor treads';links.receiveShadow=true;links.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Both loops occupy the same fixed envelope at every phase.
+  links.frustumCulled=false;
+  holder.add(links);
+  const pulley=geometry('conveyor pulleys',()=>{
+    const s=new THREE.Shape();
+    for(let i=0;i<48;i++){
+      const angle=i*2*Math.PI/48,r=i%4===1||i%4===2?pulleyRadius:coreRadius-.011;
+      if(i===0)s.moveTo(r,0);else s.lineTo(r*Math.cos(angle),r*Math.sin(angle));
+    }
+    s.closePath();
+    for(let i=0;i<3;i++){
+      const a=i*2*Math.PI/3,cut=new THREE.Path();
+      cut.absarc(.055*Math.cos(a),.055*Math.sin(a),.019,0,2*Math.PI,true);s.holes.push(cut);
+    }
+    return acrossRails(alongAxle(s,.360));
+  });
+  const drums=[-half,half].map(z=>{
+    const drum=mesh(pulley,chrome(),[0,axleHeight,z]);drum.name='Conveyor pulley';
+    drum.castShadow=false;holder.add(drum);return drum;
+  });
+  drives.set(holder,{links,drums,span,pitch,last:NaN});
+  setConveyorPosition(holder,0);
+}
+export function setConveyorPosition(holder:THREE.Group,travel:number){
+  const drive=drives.get(holder);
+  if(!drive||drive.last===travel)return;
+  drive.last=travel;
+  const {links,drums,span,pitch}=drive,arc=Math.PI*pulleyRadius;
+  // Follow each tread around the loop so the brighter splice plates travel with the slides.
+  const circumference=links.count*pitch,offset=THREE.MathUtils.euclideanModulo(travel,circumference);
+  for(let i=0;i<links.count;i++){
+    const d=(i*pitch+offset)%circumference;
+    let y=pulleyRadius,z=d-span/2,angle=0;
+    if(d>=span && d<span+arc){
+      angle=(d-span)/pulleyRadius;
+      y=pulleyRadius*Math.cos(angle);z=span/2+pulleyRadius*Math.sin(angle);
+    }else if(d>=span+arc && d<2*span+arc){
+      angle=Math.PI;y=-pulleyRadius;z=span/2-(d-span-arc);
+    }else if(d>=2*span+arc){
+      angle=Math.PI+(d-2*span-arc)/pulleyRadius;
+      y=pulleyRadius*Math.cos(angle);z=-span/2+pulleyRadius*Math.sin(angle);
+    }
+    treadMatrix.makeRotationX(angle).setPosition(0,axleHeight+y,z);
+    links.setMatrixAt(i,treadMatrix);
+  }
+  links.instanceMatrix.needsUpdate=true;
+  for(const drum of drums)drum.rotation.x=travel/pulleyRadius;
 }
 export function createHolder(railLength=8.8){
   const g=new THREE.Group();g.name='Precision-ground parallel rails';
@@ -426,9 +503,12 @@ export function createHolder(railLength=8.8){
       g.add(plate,backing,head);
     }
   }
+  installConveyor(g,length);
   return g;
 }
 export function disposeArchiveModels(){
+  for(const drive of drives.values())drive.links.dispose();
+  drives.clear();
   for(const group of Array.from(live.keys()))disposeSlide(group);
   shapeCache.forEach(g=>g.dispose());shapeCache.clear();
   stock.forEach(m=>m.dispose());stock.clear();photos.forEach(t=>t.dispose());photos.clear();photoReady.clear();brushing?.dispose();brushing=undefined;

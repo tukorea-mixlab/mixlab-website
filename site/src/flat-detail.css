@@ -66,7 +66,9 @@
 .flat-detail-email {margin-top:24px; overflow-wrap:anywhere}
 .flat-detail-project .flat-detail-illustration {aspect-ratio:16/9; background:#f5f4f7}
 .flat-detail-project .flat-detail-illustration img {width:100%; height:100%; max-height:none; object-fit:contain}
-.flat-detail-project .flat-detail-label {color:#6745a5}
+.flat-detail-project .flat-detail-titleblock h1 {font-size:40px;line-height:1.2}
+.flat-detail-project .flat-detail-label {margin:0 0 12px;color:#6745a5}
+.flat-detail-project :is(.flat-detail-copy,.flat-detail-prose) {width:100%;max-width:none}
 .flat-detail-copy, .flat-detail[data-kind="director"] .flat-detail-columns {max-width: 1040px}
 .flat-detail-group {
   display: grid;
