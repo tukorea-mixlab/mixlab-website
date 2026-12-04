@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 
-const key = 'mixlab.archive.intro.seen';
+const version = '2';
+const key = 'mixlab.archive.intro.seen.v' + version;
 let seen = false;
 
 export function shouldPlayHomeIntro() {
@@ -39,7 +40,7 @@ export default function HomeIntro({onFinish}:{onFinish:()=>void}) {
     };
   },[onFinish]);
   return <main className="optical home-intro" aria-label="MIXLAB 인트로">
-    <video ref={video} src="/media/mixlab-intro.mp4" muted playsInline preload="auto"
+    <video ref={video} src={'/media/mixlab-intro.mp4?v=' + version} muted playsInline preload="auto"
       disablePictureInPicture aria-label="흰 수면에 나타나는 MIX LAB 로고"
       onPlaying={event => { event.currentTarget.dataset.playing = 'true'; }} onEnded={onFinish} onError={onFinish}/>
     <button className="intro-skip" type="button" onClick={onFinish}>건너뛰기</button>
