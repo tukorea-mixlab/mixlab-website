@@ -1,15 +1,12 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import BackIcon from './BackIcon';
 import { safeImage, safeLink, type Entry } from './data';
 import PublicationTable, { type PublicationKind } from './PublicationTable';
 import './publications.css';
 
 const readerPath = '/#archive/about/publications/read';
-function readerUrl(kind: PublicationKind, id?: string) {
-  const params = new URLSearchParams();
-  if (kind === 'conference') params.set('list', kind);
-  if (id) params.set('record', id);
-  return readerPath + (params.size ? '?' + params.toString() : '');
+function readerUrl(kind: PublicationKind) {
+  return kind === 'conference' ? readerPath + '?list=conference' : readerPath;
 }
 function subscribeToHash(notify: () => void) {
   window.addEventListener('hashchange', notify);
@@ -21,20 +18,17 @@ export default function PublicationReader({ entries, onBack }: { entries: Entry[
   const params = new URLSearchParams(hash.split('?')[1]);
   const kind = params.get('list') === 'conference' ? 'conference' : 'journal';
   const record = entries.find(row => row.kind === kind && row.status === 'published' && row.id === params.get('record'));
-  const listRef = useRef<string>('');
   const url = readerUrl(kind);
   function back() {
     if (!record) return onBack();
-    if (listRef.current === url) history.back();
-    else location.replace(url);
+    location.replace(url);
   }
   useEffect(() => {
     if (!record) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
-      if (listRef.current === url) history.back();
-      else location.replace(url);
+      location.replace(url);
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
@@ -42,7 +36,7 @@ export default function PublicationReader({ entries, onBack }: { entries: Entry[
   return <article className="flat-detail publication-detail" aria-labelledby="flat-detail-title">
     <div className="flat-detail-inner">
       <button className="flat-detail-back" type="button" onClick={back}><BackIcon/> Back</button>
-      <div className="flat-detail-titleblock"><h1 id="flat-detail-title">{record?.title || 'Publications'}</h1></div>
+      <div className="flat-detail-titleblock"><h1 id="flat-detail-title" className={record ? undefined : 'publication-title'}>{record?.title || 'Publications'}</h1></div>
       {record ? <div className="publication-record">
         {safeImage(record.image) && <img src={record.image} alt=""/>}
         {record.summary && <p>{record.summary}</p>}
@@ -54,9 +48,7 @@ export default function PublicationReader({ entries, onBack }: { entries: Entry[
           <a href={readerUrl('journal')} aria-current={kind === 'journal' ? 'page' : undefined}>Journal</a>
           <a href={readerUrl('conference')} aria-current={kind === 'conference' ? 'page' : undefined}>Conference</a>
         </nav>
-        <div onClick={() => {listRef.current = url;}}>
-          <PublicationTable entries={entries} kind={kind} hrefForEntry={row => readerUrl(kind, row.id)}/>
-        </div>
+        <PublicationTable entries={entries} kind={kind}/>
       </>}
     </div>
   </article>;
