@@ -36,8 +36,8 @@ function persist(mode:string) {
 function reducedMotion() {
   return typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-function TurnIcon({forward=false}:{forward?:boolean}) {
-  const path = forward ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7';
+function TurnIcon({right=false}:{right?:boolean}) {
+  const path = right ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7';
   return <svg viewBox="0 0 24 24" width="23" height="23" fill="none" aria-hidden="true">
     <g strokeLinecap="round" strokeLinejoin="round">
       <path d={path} stroke="#536575" strokeOpacity=".82" strokeWidth="3.6"/>
@@ -249,7 +249,7 @@ export default function OpticalApp() {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || (e.target instanceof HTMLElement && e.target.closest('select, input, textarea'))) return;
       if (e.key === 'Escape') {e.preventDefault(); if (view.read) backFromDetail(); else home();}
       if (view.read) return;
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {e.preventDefault();move(e.key === 'ArrowRight' ? 1 : -1);}
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {e.preventDefault();move(e.key === 'ArrowLeft' ? 1 : -1);}
     };
     window.addEventListener('keydown',key);
     return () => window.removeEventListener('keydown',key);
@@ -280,8 +280,8 @@ export default function OpticalApp() {
       </div>
       {current ? <>
         <div className="stage-turns">
-          <button className="turn glass" aria-label="이전 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === 0)} onClick={() => move(-1)}><TurnIcon/></button>
-          <button className="turn glass" aria-label="다음 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === list.length-1)} onClick={() => move(1)}><TurnIcon forward/></button>
+          <button className="turn glass" aria-label="다음 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === list.length-1)} onClick={() => move(1)}><TurnIcon/></button>
+          <button className="turn glass" aria-label="이전 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === 0)} onClick={() => move(-1)}><TurnIcon right/></button>
         </div>
         {section === 'about' && !canOpen ? <div className="about-caption glass" aria-live="polite"><h1>{current.title}</h1><p>{current.body}</p></div> :
           <div className="stage-bottom">
