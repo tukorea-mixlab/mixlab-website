@@ -1,5 +1,6 @@
 import {useRef, useState, type ReactNode} from 'react';
 import { categories,parent,publicEntries,safeImage,safeLink,url,type Entry } from './data';
+import {projectImageCandidates,projectImageSource} from './projectImages';
 import BackIcon from './BackIcon';
 import Hero from './Hero';
 import PublicationTable from './PublicationTable';
@@ -29,12 +30,17 @@ function AboutSections({entries,home}:{entries:Entry[],home:boolean}){
  })}</div></Block>)}</>;
 }
 function Tags({value}:{value:string}){return value?<div className="tags">{value.split(',').map(t=><span key={t}>{t.trim()}</span>)}</div>:null}
-function GalleryCard({row:r}:{row:Entry}){
- return <a className="tile" href={url(r)} aria-label={r.title}>{safeImage(r.image)&&<img loading="lazy" src={r.image} alt=""/>}<div className="tile-copy"><strong>{r.title}</strong>{r.summary&&<p>{r.summary}</p>}{r.kind==='person'&&<p>{r.body}</p>}<Tags value={r.tags}/></div></a>;
+function GalleryCard({row:r,featured=false}:{row:Entry;featured?:boolean}){
+ const candidates=featured?undefined:projectImageCandidates(r.image);
+ return <a className="tile" href={url(r)} aria-label={r.title}>
+   {safeImage(r.image)&&<img loading="lazy" src={featured?projectImageSource(r.image):r.image}
+     srcSet={candidates} sizes={candidates?'auto, (max-width:719px) 50vw, 340px':undefined} alt=""/>}
+   <div className="tile-copy"><strong>{r.title}</strong>{r.summary&&<p>{r.summary}</p>}{r.kind==='person'&&<p>{r.body}</p>}<Tags value={r.tags}/></div>
+ </a>;
 }
 export function Gallery({rows,style=''}:{rows:Entry[],style?:string}){
  if(!rows.length)return <p>공개된 게시물이 없습니다.</p>;
- return <div className={'gallery '+style}>{rows.map(r=><GalleryCard key={r.id} row={r}/>)}</div>;
+ return <div className={'gallery '+style}>{rows.map(r=><GalleryCard key={r.id} row={r} featured={style==='featured'}/>)}</div>;
 }
 function FeaturedCarousel({entries}:Props){
  const track=useRef<HTMLDivElement>(null);
@@ -59,7 +65,7 @@ function FeaturedCarousel({entries}:Props){
      const el=e.currentTarget,travel=el.scrollWidth-el.clientWidth;
      if(travel>0)setIndex(Math.max(0,Math.min(last,Math.round(last*el.scrollLeft/travel))));
    }}>
-     {rows.map(row=><GalleryCard key={row.id} row={row}/>)}
+     {rows.map(row=><GalleryCard key={row.id} row={row} featured/>)}
    </div>
    <div className="featured-paging">
      <button type="button" aria-label="이전 프로젝트" disabled={current===0} onClick={()=>go(current-1)}><BackIcon/></button>
@@ -134,7 +140,7 @@ export function Contact({entries,mobile=false,staticPair=false}:Props&{mobile?:b
  )}</Shell>;
 }
 export function Detail({r,mobile=false}:{r:Entry;mobile?:boolean}){
- return <article className="wrap detail" data-kind={mobile?undefined:r.kind}><a className="back" href={parent[r.kind]}>{mobile?'← '+categories[r.kind]:<><BackIcon/> Back</>}</a><h1>{r.title}</h1>{r.demo&&<small className="sample">샘플 게시물</small>}<Tags value={r.tags}/>{r.image&&<img className={'detail-image '+(['director','person'].includes(r.kind)?'portrait':'')} src={r.image} alt={r.title}/>}
+ return <article className="wrap detail" data-kind={mobile?undefined:r.kind}><a className="back" href={parent[r.kind]}>{mobile?'← '+categories[r.kind]:<><BackIcon/> Back</>}</a><h1>{r.title}</h1>{r.demo&&<small className="sample">샘플 게시물</small>}<Tags value={r.tags}/>{r.image&&<img className={'detail-image '+(['director','person'].includes(r.kind)?'portrait':'')} src={projectImageSource(r.image)} alt={r.title}/>}
  {r.summary&&<p className="lines">{r.summary}</p>}<div className="lines prose">{r.body}</div>{r.link&&<a className="minor" href={safeLink(r.link)}>{r.link.startsWith('mailto:')?r.link.slice(7):'관련 링크 열기 ↗'}</a>}</article>;
 }
 

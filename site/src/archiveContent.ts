@@ -1,5 +1,6 @@
 import {publicEntries,type Entry} from './data';
 import {makeContactSlides} from './contactContent';
+import {projectImageSource} from './projectImages';
 
 export const menus=[
   {id:'about',name:'About',ko:'연구실 소개'},
@@ -58,7 +59,7 @@ export function makeArchive(entries:Entry[]):Record<Section,Slide[]>{
     if(existing){
       if(!existing.projectTypes!.includes(type))existing.projectTypes!.push(type);
     }else{
-      projects.set(key,{...from(entry,type==='tools'?'디자인 도구':'연구 프로젝트',blue),projectTypes:[type]});
+      projects.set(key,{...from(entry,type==='tools'?'디자인 도구':'연구 프로젝트',blue),image:projectImageSource(entry.image),projectTypes:[type]});
     }
   }
   return {
