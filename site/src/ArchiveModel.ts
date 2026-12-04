@@ -116,12 +116,33 @@ function brushedAlongRail(geo:THREE.BufferGeometry){
 }
 function printSurface(map:THREE.Texture,cutout=false){
   const m=new THREE.MeshBasicMaterial({map,alphaTest:cutout?.33:0,toneMapped:false,blending:THREE.NoBlending});
-  // Store an explicit bypass mask for ArchiveFocus, after alpha-test cutouts are evaluated.
-  // The renderer uses an opaque display buffer; alpha is only consumed by the HDR compositor.
+  // Reflect a studio strip on the moving plate. Projecting in world space
+  // keeps the lamp fixed while the camera or carriage moves. The print is recessed and
+  // catches less light than the polished acrylic bezel.
   m.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 studioReflection;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 surface = (modelMatrix * vec4(transformed, 1.)).xyz;
+      vec3 viewRay = normalize(cameraPosition - surface);
+      vec3 coatNormal = normalize(mat3(modelMatrix) * normal);
+      vec3 reflected = reflect(-viewRay, coatNormal);
+      float grazing = 1. - clamp(dot(coatNormal, viewRay), 0., 1.);
+      float fresnel = .039 + .961 * grazing*grazing*grazing*grazing*grazing;
+      studioReflection = vec3(surface.xy + reflected.xy * ((6.1 - surface.z) / max(.15, reflected.z)),
+                              fresnel * smoothstep(0., .2, reflected.z));
+    `);
     shader.uniforms.archiveToneMask=archiveToneMask;
-    shader.fragmentShader='uniform float archiveToneMask;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
-      '#include <opaque_fragment>\ngl_FragColor.a=mix(gl_FragColor.a,0.0,archiveToneMask);');
+    shader.fragmentShader='varying vec3 studioReflection;\nuniform float archiveToneMask;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 panel = studioReflection.xy - vec2(4.1, -1.25);
+      vec2 lamp = vec2(dot(panel, vec2(.916, .401)), dot(panel, vec2(-.401, .916)));
+      float span = 1. - smoothstep(2.35, 3.35, abs(lamp.y));
+      float strip = 1. - smoothstep(.34, .83, abs(lamp.x));
+      float returnLight = 1. - smoothstep(.025, .13, abs(lamp.x + .88));
+      float intensity = studioReflection.z * span * (strip + .28 * returnLight);
+      outgoingLight = mix(outgoingLight, vec3(.96, .985, 1.), clamp(intensity * ${cutout?'3.1':'.30'}, 0., .56));
+      #include <opaque_fragment>
+      gl_FragColor.a=mix(gl_FragColor.a,0.0,archiveToneMask);
+    `);
   };
   return m;
 }
@@ -184,26 +205,54 @@ function photographedFace(){
   for(let i=0;i<backIndices.length;i+=3){
     const old=backIndices[i+1];backIndices[i+1]=backIndices[i+2];backIndices[i+2]=old;
   }
-  return mergeGeometries([g.translate(0,0,.106),back]);
+  const face=mergeGeometries([g.translate(0,0,.106),back]);
+  face.computeVertexNormals();
+  return face;
 }
 function chrome() {return material('polished steel',()=>new THREE.MeshStandardMaterial({
   color:0xf5f5f0,metalness:.98,roughness:.2,envMapIntensity:1.1}));}
 function dark() {return material('charcoal gasket',()=>new THREE.MeshStandardMaterial({
   color:0x36383b,metalness:.55,roughness:.34}));}
-function acrylic(tint: string, active: boolean, edge = false) {
-  return material('acrylic '+tint+active+edge,()=>{
+function acrylic(tint: string, active: boolean) {
+  return material('acrylic '+tint+active,()=>{
     const color=new THREE.Color(tint);
     const saturated=Math.max(color.r,color.g,color.b)-Math.min(color.r,color.g,color.b)>.048;
-    // Dyed methacrylate has a deep body colour and a much clearer polished cut edge.
-    const dye=color.clone().multiplyScalar(saturated?(edge?.53:.72):(edge?.89:.94));
+    // The thin cut edge carries the through-body dye and reflects the existing studio
+    // environment. Its two faces are already covered by the photographic stock.
+    const dye=color.clone().multiplyScalar(saturated?.48:.77);
     return new THREE.MeshPhysicalMaterial({
-      color:dye,metalness:saturated?.14:.12,roughness:edge?.11:saturated?.19:.36,
-      clearcoat:saturated?.53:.66,clearcoatRoughness:active?.12:.2,
-      specularIntensity:saturated?.49:.72,transmission:saturated?.12:.18,
-      attenuationColor:color,attenuationDistance:saturated?.14:.7,
-      thickness:.19,ior:1.49,envMapIntensity:edge?1.02:.82,
+      color:dye,metalness:0,roughness:saturated?.16:.24,clearcoat:1,
+      clearcoatRoughness:active?.075:.11,ior:1.49,envMapIntensity:1.15,
+      transparent:true,depthWrite:true,opacity:saturated?.94:.83,
     });
   });
+}
+function polishedCut(edge:THREE.MeshPhysicalMaterial) {
+  // The upper cut reflects a ceiling softbox; the front reflects the strip nearer the
+  // camera. Finite emitters leave a light-to-dark run along even a completely flat edge.
+  edge.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec4 cutReflection;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 surface = (modelMatrix * vec4(transformed, 1.)).xyz;
+      vec3 coatNormal = normalize(mat3(modelMatrix) * normal);
+      vec3 reflected = reflect(normalize(surface-cameraPosition), coatNormal);
+      cutReflection.xy = surface.xz + reflected.xz * ((7. - surface.y) / max(.15, reflected.y));
+      cutReflection.z = smoothstep(.04, .32, reflected.y);
+      cutReflection.w = clamp((position.z + .092) / .184, 0., 1.);
+    `);
+    shader.fragmentShader='varying vec4 cutReflection;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 panel = cutReflection.xy - vec2(3.8, -4.65);
+      float across = panel.x + .31 * panel.y;
+      float span = cutReflection.z * (1.-smoothstep(1.5, 3.2, abs(panel.y)));
+      float broad = 1. - smoothstep(.46, 1.65, abs(across));
+      float flag = 1. - smoothstep(.30, 1.15, abs(across - 2.15));
+      float lip = smoothstep(.60, .97, cutReflection.w);
+      outgoingLight *= 1. - .24 * span * flag;
+      outgoingLight += vec3(.90, .96, 1.) * span * broad * (.16 + .26 * lip);
+      diffuseColor.a = mix(diffuseColor.a, 1., span * broad * (.30 + .55 * lip));
+      #include <opaque_fragment>
+    `);
+  };
 }
 function mesh(geo:THREE.BufferGeometry,mat:THREE.Material,at:[number,number,number]=[0,0,0]) {
   const m=new THREE.Mesh(geo,mat);
@@ -346,8 +395,9 @@ export function createSlide(item:SlideItem){
   const g=new THREE.Group();g.name='Optical slide · '+item.title;g.userData.isSlide=true;
   const frameName=frameStock(item,false),tint=frameColors[frameName];
   const accentName=frameStock(item,true),weight={value:0};
-  const baseEdge=acrylic(tint,false,true),edge=baseEdge.clone();
-  const accentEdge=acrylic(accentName==='menu-blue'?'#869aff':frameColors.blue,true,true);
+  const baseEdge=acrylic(tint,false),edge=baseEdge.clone();
+  polishedCut(edge);
+  const accentEdge=acrylic(accentName==='menu-blue'?'#869aff':frameColors.blue,true);
   const core=mesh(ring('thick cut polished acrylic',outline,aperture,.133,.025),edge);
   const face=geometry('photographed face',photographedFace);
   const finish=frameEmulsion(frameName,accentName,weight);
@@ -388,8 +438,7 @@ export function setSlideActive(group:THREE.Group,coverage:number|boolean){
   part.weight.value=weight;
   const {edge,baseEdge,accentEdge}=part;
   edge.color.lerpColors(baseEdge.color,accentEdge.color,weight);
-  edge.attenuationColor.lerpColors(baseEdge.attenuationColor,accentEdge.attenuationColor,weight);
-  for(const key of ['metalness','clearcoat','clearcoatRoughness','specularIntensity','transmission','attenuationDistance'] as const){
+  for(const key of ['roughness','clearcoatRoughness','opacity'] as const){
     edge[key]=THREE.MathUtils.lerp(baseEdge[key],accentEdge[key],weight);
   }
 }

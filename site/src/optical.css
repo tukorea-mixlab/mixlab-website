@@ -188,7 +188,9 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
 .slide-window {
   position:absolute;inset:7.8% 5%;display:grid;place-items:center;
   border-radius:1.1% / 2%;overflow:hidden;
-  background:linear-gradient(126deg,#e3eaec 0%,#edf1f2 26%,#e2e8e9 39%,#cbd8dc 86%);
+  background:
+    linear-gradient(111deg,transparent 10%,#fff1 23%,#ffffff45 38%,#fff2 43%,transparent 60%),
+    linear-gradient(142deg,#eff5f6a6 0%,#f1f5f5a3 29%,#e2ebee91 61%,#b4c9d39e 100%);
 }
 .slide-name {
   font-family:var(--archive-font);font-size:11cqw;line-height:1;letter-spacing:-.055em;
@@ -198,6 +200,23 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
 .front-skin::after {
   content:"";position:absolute;inset:0;background:url('/media/railphoto/menu-blue.webp') center / 100% 100% no-repeat;
   opacity:var(--frame-color-mix,var(--origin-frame,0));
+}
+/* Studio strips occupy only the acrylic between the corner fasteners and the print. */
+.front-face::before, .front-face::after, .rail-reflection {
+  content:"";position:absolute;z-index:1;pointer-events:none;
+  left:14%;width:64%;height:7.6%;
+}
+.front-face::before, .rail-reflection-top {
+  top:.5%;
+  background:
+    radial-gradient(ellipse 41% 16% at 48% 5%,#fff 0%,#f7fbff9e 38%,transparent 100%),
+    linear-gradient(107deg,transparent 12%,#e4f4ff12 29%,#ecf6ff59 43%,#f6fbff73 47%,#d7e9fb28 53%,transparent 78%);
+}
+.front-face::after, .rail-reflection-bottom {
+  bottom:.5%;
+  background:
+    radial-gradient(ellipse 39% 17% at 55% 97%,#e8f9ffb8 0%,#dcf0ff4a 48%,transparent 100%),
+    linear-gradient(108deg,transparent 25%,#a3d4ff10 41%,#d3ecff38 54%,#364e6b20 61%,transparent 79%);
 }
 .front-card .front-skin::after {transition:opacity 140ms ease-out}
 .front-card .slide-name {transition:color 140ms ease-out}

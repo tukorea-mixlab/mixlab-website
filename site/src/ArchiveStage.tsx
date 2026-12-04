@@ -251,6 +251,8 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     const cover=root.querySelector<HTMLElement>('[data-front-cover]');
     const accents=cards.map(card=>card.querySelector<HTMLImageElement>('[data-accent]')!);
     const panels=cards.map(card=>card.querySelector<HTMLElement>('[data-panel]')!);
+    const upperReflections=panels.map(panel=>panel.querySelector<HTMLElement>('.rail-reflection-top')!);
+    const lowerReflections=panels.map(panel=>panel.querySelector<HTMLElement>('.rail-reflection-bottom')!);
     const lifts=new Float32Array(count),velocities=new Float32Array(count);
     let dead=false,prepared=false;
     let selected=live.current.index,target=selected,lastPhase=live.current.phase;
@@ -322,6 +324,11 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         if(Math.abs(lifts[i]-lift)>.0001||Math.abs(velocities[i])>.001)springMoving=true;
         const raise=3.5*lifts[i]+(isActive?extract*249:0)+filterRise;
         panels[i].style.transform='translateY('+(-raise)+'px) rotate('+(1.35*lifts[i])+'deg)';
+        // Slide the prepainted strips along each bevel as its viewing angle changes.
+        const incidence=camera.position.x/Math.max(1,camera.position.z-z)-.08*lifts[i];
+        const reflectionShift=clamp(incidence*23,-24,12);
+        upperReflections[i].style.transform='translateX('+reflectionShift.toFixed(1)+'%)';
+        lowerReflections[i].style.transform='translateX('+(-reflectionShift*.52).toFixed(1)+'%)';
         card.dataset.offset=String(offset);
         card.style.cursor=accessible?'pointer':'grab';
       });
@@ -408,6 +415,8 @@ function StillStage(props: StageProps & {started:IntroClock}) {
           }} style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',width:printSize,height:printSize,objectFit:'contain'}}/>:<strong>{item.title}</strong>}
         </div><img data-skin="" src={frameUrl(frameStock(item,false))} alt="" draggable={false} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}/>
         <img data-accent="" src={frameUrl(frameStock(item,true))} alt="" draggable={false} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',opacity:0}}/>
+        <span className="rail-reflection rail-reflection-top" aria-hidden="true"/>
+        <span className="rail-reflection rail-reflection-bottom" aria-hidden="true"/>
       </div>{[4.91,86.16].map(x=><span key={x} style={{position:'absolute',left:x+'%',bottom:'-4.61%',width:'8.93%',height:'10.08%',background:'linear-gradient(90deg,#fff8,#49595d55), url(/media/railphoto/steel.png) center/cover',border:'1px solid #939e9f',borderRadius:2,pointerEvents:'none'}}/>)}
     </div>})}
     <div style={{position:'absolute',inset:0,zIndex:50,pointerEvents:'none'}}><FrontCover title={props.phase==='enter'?props.introTitle:undefined} width={props.introWidth} origin={props.introOrigin} started={props.started}/></div>
@@ -446,7 +455,6 @@ export default function ArchiveStage(props: StageProps) {
     const cover=container.querySelector<HTMLElement>('[data-front-cover]');
     renderer.toneMapping=THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure=.94;
-    renderer.transmissionResolutionScale=.5;
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate=false;
