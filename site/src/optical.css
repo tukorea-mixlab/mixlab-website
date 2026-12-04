@@ -118,8 +118,8 @@ html:has(.classic-head) {scrollbar-gutter:auto;overflow-x:clip;scroll-padding-bl
   content:"";position:absolute;inset:0;background:url('/media/railphoto/menu-blue.webp') center / 100% 100% no-repeat;
   opacity:var(--frame-color-mix,var(--origin-frame,0));
 }
-.front-card .front-skin::after {transition:opacity .46s ease-in-out}
-.front-card .slide-name {transition:color .46s ease-in-out}
+.front-card .front-skin::after {transition:opacity 140ms ease-out}
+.front-card .slide-name {transition:color 140ms ease-out}
 .optical .front-card:focus-visible {--frame-color-mix:1;--front-ink:#5872ff}
 @media(hover:hover) {
   .optical .front-card:not(:disabled):hover {--frame-color-mix:1;--front-ink:#5872ff}
