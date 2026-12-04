@@ -5,9 +5,28 @@ import './directions-map.css';
 
 // Google Maps' public Share → Embed a map link for TU Korea's TIP building pin.
 const googleEmbed = 'https://www.google.com/maps/embed?pb=!1m4!3m2!1m1!2zMzfCsDIwJzMwLjIiTiAxMjbCsDQzJzU1LjkiRQ!5e0!3m2!1sko!2skr!4v1796381504334!5m2!1sko!2skr';
-const kakaoDirections = 'https://map.kakao.com/link/to/' +
-  encodeURIComponent('한국공학대학교 기술혁신파크') + ',37.341731844,126.732184921';
+const tipName = encodeURIComponent('한국공학대학교 기술혁신파크');
+const tipRoutes = [
+  { provider: 'kakao', name: '카카오맵', href: 'https://map.kakao.com/link/to/' + tipName + ',37.341731844,126.732184921' },
+  // TMAP's shared pin uses its own grid coordinates (4562433, 1344201).
+  { provider: 'tmap', name: '티맵', href: 'https://poi.tmobiweb.com/app/share/position?contents=dHlwZT0xJmNlbnRlclg9NDU2MjQzMyZjZW50ZXJZPTEzNDQyMDE%3D' },
+  // Naver Map web directions use Web Mercator coordinates.
+  { provider: 'naver', name: '네이버 지도', href: 'https://map.naver.com/p/directions/-/14107762.292525,4486847.447372,' + tipName + ',,/-/transit' }
+];
 const universityTransit = 'https://www.tukorea.ac.kr/AIC/8403/subview.do';
+
+export function MapLinks({ address, mapUrl }: { address: string; mapUrl?: string }) {
+  if (isTipLocation(address)) {
+    return <div className="mix-directions-routes">{tipRoutes.map(route =>
+      <a key={route.provider} className={'mix-directions-route ' + route.provider} href={route.href}>
+        {route.name} 길찾기 <span aria-hidden="true">↗</span>
+      </a>)}</div>;
+  }
+  const destination = safeLink(mapUrl || '');
+  return destination ? <div className="mix-directions-routes">
+    <a className="mix-directions-route" href={destination}>지도에서 보기 <span aria-hidden="true">↗</span></a>
+  </div> : null;
+}
 
 export default function DirectionsMap({ address, mapUrl }: { address: string; mapUrl?: string }) {
   const [online, setOnline] = useState(false);
@@ -29,7 +48,6 @@ export default function DirectionsMap({ address, mapUrl }: { address: string; ma
 
   const [street, ...room] = address.split('|').map(part => part.trim());
   const isTip = isTipLocation(address);
-  const destination = isTip ? kakaoDirections : safeLink(mapUrl || '');
   const showGoogle = online && !showPlan;
 
   return <div className="mix-directions">
@@ -57,6 +75,6 @@ export default function DirectionsMap({ address, mapUrl }: { address: string; ma
       {room.length > 0 && <div><dt>연구실</dt><dd>{room.join(' · ').replace(/^TIP\s*/i, '기술혁신파크(TIP) ')}</dd></div>}
       {isTip && <div><dt>대중교통</dt><dd>4호선·수인분당선 정왕역 1번 출구에서 학교 셔틀버스를 이용할 수 있습니다. <a href={universityTransit}>학교 교통 안내 ↗</a></dd></div>}
     </dl>
-    {destination && <a className="mix-directions-route" href={destination}>{isTip ? '카카오맵 길찾기' : '지도에서 보기'} <span aria-hidden="true">↗</span></a>}
+    <MapLinks address={address} mapUrl={mapUrl}/>
   </div>;
 }

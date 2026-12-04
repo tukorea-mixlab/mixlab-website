@@ -1,5 +1,5 @@
 import {useRef} from 'react';
-import {SiteSearch} from './Layout';
+import {MobileSearch} from './SiteSearch';
 import type {Entry} from './data';
 
 const links = [
@@ -24,7 +24,7 @@ export function LegacyMobileHeader({entries}:{entries:Entry[]}) {
           : <a href={href} key={href}>{label}</a>
       )}</nav>
       <button className="hamb" aria-label="메뉴 열기" onClick={()=>drawer.current?.showModal()}><i/><i/><i/></button>
-      <SiteSearch entries={entries} inHeader/>
+      <MobileSearch entries={entries}/>
     </header>
     <dialog className="drawer" ref={drawer} aria-label="주 메뉴" onClick={e=>{if(e.target===drawer.current)drawer.current.close()}}>
       <div className="drawer-inner"><Brand/><button className="close" aria-label="메뉴 닫기" onClick={()=>drawer.current?.close()}>×</button>

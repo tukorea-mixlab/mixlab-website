@@ -1,10 +1,17 @@
 import type { Slide } from './archiveContent';
-import { applicationEmail } from './contactContent';
+import { researchPositions } from './contactContent';
 import { publicEntries, type Entry } from './data';
 import DirectionsMap from './DirectionsMap';
 import './contact-body.css';
 
 type ContactBodyProps = { item: Slide; entries: Entry[]; questionId?: string };
+
+export function ApplicationEmails() {
+  return <span className="application-emails">
+    {['moonhwanlee@tukorea.ac.kr', 'hanjongkim@tukorea.ac.kr'].map(email =>
+      <a key={email} href={'mailto:' + email}>{email}</a>)}
+  </span>;
+}
 
 export default function ContactBody({ item, entries, questionId }: ContactBodyProps) {
   if (item.id === 'directions') return <DirectionsMap address={item.body} mapUrl={item.link} />;
@@ -22,22 +29,15 @@ export default function ContactBody({ item, entries, questionId }: ContactBodyPr
   return <div className="contact-apply">
     <p className="contact-apply-intro">{item.body}</p>
     <dl className="contact-positions">
-      <div>
-        <dt>학부생 인턴 / 프로젝트 연구원</dt>
+      {researchPositions.map(position => <div key={position.title}>
+        <dt>{position.title}</dt>
         <dd><dl>
           <div><dt>지원 시기</dt><dd>상시 모집</dd></div>
-          <div><dt>지원 자격</dt><dd>디자인공학부생 및 다양한 시너지를 낼 수 있는 타 학부생</dd></div>
-          <div><dt>근무 형태</dt><dd>EH 상주 및 비상주 연구원으로 구분하여 모집</dd></div>
+          <div><dt>지원 자격</dt><dd>{position.eligibility}</dd></div>
+          <div><dt>근무 형태</dt><dd>{position.work}</dd></div>
         </dl></dd>
-      </div>
-      <div>
-        <dt>석사 연구원</dt>
-        <dd><dl>
-          <div><dt>지원 시기</dt><dd>모집 공고일</dd></div>
-          <div><dt>지원 자격</dt><dd>디자인학사 학위자</dd></div>
-        </dl></dd>
-      </div>
+      </div>)}
     </dl>
-    <div className="contact-apply-mail"><span>지원 이메일</span><a href={'mailto:' + applicationEmail}>{applicationEmail}</a></div>
+    <div className="contact-apply-mail"><span>지원 이메일</span><ApplicationEmails/></div>
   </div>;
 }

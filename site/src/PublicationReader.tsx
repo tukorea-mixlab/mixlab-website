@@ -26,7 +26,7 @@ export default function PublicationReader({ entries, onBack }: { entries: Entry[
   useEffect(() => {
     if (!record) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || (event.target instanceof Element && event.target.closest('[role="search"]'))) return;
       event.preventDefault();
       location.replace(url);
     };

@@ -2,7 +2,12 @@ import type { Slide } from './archiveContent';
 import { publicEntries, type Entry } from './data';
 import { isTipLocation, tipMapImage } from './tipLocation';
 
-export const applicationEmail = 'moonhwanlee@tukorea.ac.kr';
+export const researchPositions = [
+  { title: '학부생 인턴 / 프로젝트 연구원', english: 'Undergraduate Student Researcher',
+    eligibility: '디자인공학부생 및 다양한 시너지를 낼 수 있는 타 학부생', work: 'EH 상주 및 비상주 연구원으로 구분하여 모집' },
+  { title: '석사 연구원', english: 'Master Student Researcher',
+    eligibility: '디자인학사 학위자', work: 'EH 상주' }
+];
 
 export function makeContactSlides(entries: Entry[]): Slide[] {
   const address = publicEntries(entries, 'settings').find(row => row.id === 'lab-address');
