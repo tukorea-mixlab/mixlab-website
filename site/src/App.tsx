@@ -36,6 +36,6 @@ export default function App({location,mobile=false,responsive=false}:{location:s
  case '/admin':body=<Admin entries={entries} reload={reload}/>;break;
  default:body=entry?byDevice(isMobile=><Detail r={entry} mobile={isMobile}/>):<Shell title="페이지를 찾을 수 없습니다"><p>주소 또는 게시물의 공개 상태를 확인해 주세요.</p><a className="minor" href="/">홈으로</a></Shell>;
  }
- return <>{byDevice(isMobile=>isMobile?<LegacyMobileHeader entries={entries}/>:<Header mode="classic" section={menuSections[entry?parent[entry.kind]:path]}/>)}<main id="content">{error&&<p role="alert">{error}</p>}{body}</main>{byDevice(isMobile=><Footer entries={entries} mobile={isMobile}/>)}</>;
+ return <>{byDevice(isMobile=>isMobile?<LegacyMobileHeader entries={entries}/>:<Header mode="classic" section={menuSections[entry?parent[entry.kind]:path]} reading={!!entry}/>)}<main id="content">{error&&<p role="alert">{error}</p>}{body}</main>{byDevice(isMobile=><Footer entries={entries} mobile={isMobile}/>)}</>;
 }
 

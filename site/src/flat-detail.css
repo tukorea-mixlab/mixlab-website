@@ -58,12 +58,16 @@
 }
 .flat-detail-illustration {width: 100%; min-width: 0; margin: 0; display: grid; place-items: center}
 .flat-detail-illustration img {display: block; max-height: min(56svh, 560px); max-width: 100%; object-fit: contain}
-.flat-detail-illustration img[src$=".svg"] {width: clamp(96px, 16vw, 210px); filter: brightness(0) saturate(100%) opacity(.82)}
+.flat-detail-illustration img[src$=".svg"]:not([src^="/media/portrait-"]) {width: clamp(96px, 16vw, 210px); filter: brightness(0) saturate(100%) opacity(.82)}
 .flat-detail-person .flat-detail-illustration img {max-height: min(44svh, 370px); max-width: min(100%, 370px)}
+.flat-detail[data-kind="director"] .flat-detail-titleblock h1 {font-size:48px}
+.flat-detail[data-kind="director"] .flat-detail-summary {font-size:18px}
+.flat-detail[data-kind="director"] .flat-detail-illustration {justify-items:end}
+.flat-detail-email {margin-top:24px; overflow-wrap:anywhere}
 .flat-detail-project .flat-detail-illustration {aspect-ratio:16/9; background:#f5f4f7}
 .flat-detail-project .flat-detail-illustration img {width:100%; height:100%; max-height:none; object-fit:contain}
 .flat-detail-project .flat-detail-label {color:#6745a5}
-.flat-detail-copy {max-width: 1040px}
+.flat-detail-copy, .flat-detail[data-kind="director"] .flat-detail-columns {max-width: 1040px}
 .flat-detail-group {
   display: grid;
   grid-template-columns: minmax(110px, .32fr) minmax(0, 1fr);

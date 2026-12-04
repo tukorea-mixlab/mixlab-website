@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {archiveToneMask} from './ArchiveFocus';
-import {frameAccentStrength,frameColors,frameStock} from './archiveContent';
+import {frameAccentStrength,frameColors,frameStock,isArchiveGraphic} from './archiveContent';
 
 export interface SlideItem {
   title: string;
@@ -258,14 +258,14 @@ function film(item:SlideItem,key:string){
     image.onload=()=>{
       if(data.alive&&image.naturalWidth&&image.naturalHeight){
         const svg=/\.svg(?:[?#]|$)/i.test(item.image);
-        const isGraphic=svg||/\/logo\./i.test(item.image);
+        const isGraphic=isArchiveGraphic(item.image);
         const ratio=image.naturalWidth/image.naturalHeight, frame=16/9;
         // Map native photo pixels directly. A 4K input uploads at 4K; only a source over
         // the GPU's 4K budget needs resampling. Vectors rasterize independently at 2K.
         const max=Math.max(image.naturalWidth,image.naturalHeight);
         let source:HTMLImageElement|HTMLCanvasElement=image;
-        if(svg||max>4096){
-          const cap=svg?2048:4096,c=document.createElement('canvas');
+        if((svg&&isGraphic)||max>4096){
+          const cap=svg&&isGraphic?2048:4096,c=document.createElement('canvas');
           c.width=Math.max(1,Math.round(image.naturalWidth*cap/max));
           c.height=Math.max(1,Math.round(image.naturalHeight*cap/max));
           const ctx=c.getContext('2d')!;ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,c.width,c.height);

@@ -3,8 +3,8 @@ import { menus, type Section } from './archiveContent';
 import { categories, routes, url, type Entry } from './data';
 
 const classicMenu:Record<Section,string> = {about:'/aboutus', people:'/people', project:'/project', contact:'/qna'};
-type HeaderProps = {section?:Section} & (
-  {mode:'classic'; mobile?:boolean} |
+type HeaderProps = {section?:Section; reading:boolean} & (
+  {mode:'classic'} |
   {mode:'archive'; onHome:()=>void; onSection:(section:Section)=>void; onToggle:()=>void}
 );
 
@@ -27,7 +27,7 @@ export function Header(props:HeaderProps) {
               props.onSection(item.id);
             } : undefined}>{item.id==='project' ? 'Project' : item.name}</a>)}
         </nav>}
-      {(interactive || !props.mobile) &&
+      {!props.reading &&
         <button type="button" role="switch" aria-label="3D 모드" aria-checked={interactive}
           className={'op-switch' + (interactive ? ' glass' : '')}
           onClick={interactive ? props.onToggle : () => window.dispatchEvent(new Event('mixlab-interactive-enable'))}>

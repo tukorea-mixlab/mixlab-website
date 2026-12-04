@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { frameAccentStrength,frameStock } from './archiveContent';
+import { frameAccentStrength,frameStock,isArchiveGraphic } from './archiveContent';
 import { createArchiveFocus } from './ArchiveFocus';
 import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
 
@@ -305,12 +305,12 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         if(leaf&&openableSlot(props,Number(leaf.dataset.domSlot))){const offset=Number(leaf.dataset.offset);pickedOffset.current=offset;props.onOpen(offset)}}}}>
     <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>{Array.from({length:12},(_,i)=>['#9da9ad','#849095','#d2dadd','#768185','#bac7cc','#879498'][i%6]).map((c,i)=><polygon key={i} data-rail="" fill={c}/>)}</svg>
     {Array.from({length:count},(_,i)=>{const item=props.items[i%props.items.length];
-      const graphic=/\.svg(?:[?#]|$)|\/logo\./i.test(item.image);
+      const graphic=isArchiveGraphic(item.image);
       return <div key={i} data-dom-slot={i}
       onPointerEnter={()=>{hover.current=i;wake.current?.()}} onPointerLeave={()=>{if(hover.current===i){hover.current=-1;wake.current?.()}}}
       style={{display:'none',position:'absolute',left:0,top:0,width:448,height:268.8,transformOrigin:'0 0'}}>
       <div data-panel="" style={{position:'absolute',inset:0,transformOrigin:'100% 100%',filter:'drop-shadow(1px 2px 2px #273e5440)'}}>
-        <div style={{position:'absolute',inset:'8.203125% 5.416667%',display:'grid',placeItems:'center',background:graphic?'#6b758b':item.image?'#ededeb':'linear-gradient(130deg,#817598,#c7cee1)',overflow:'hidden',borderRadius:4}}>
+        <div style={{position:'absolute',inset:'8.203125% 5.416667%',display:'grid',placeItems:'center',background:graphic?'#6b758b':item.image?'#eeefed':'linear-gradient(130deg,#817598,#c7cee1)',overflow:'hidden',borderRadius:4}}>
           {item.image?<img src={item.image} alt={item.title} draggable={false} onLoad={e=>{
             const img=e.currentTarget;
             if(/프로젝트|디자인 도구/.test(item.label)&&img.naturalWidth/img.naturalHeight>=1.4)img.style.objectFit='cover';

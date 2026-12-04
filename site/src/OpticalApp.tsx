@@ -258,7 +258,7 @@ export default function OpticalApp() {
   if (flat) return <Classic location={location.pathname+location.search}/>;
   return <div className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
     style={phase==='enter' && origin ? {'--origin-frame':origin.frameMix,'--origin-ink':origin.ink} as CSSProperties : undefined}>
-    <Header mode="archive" section={section} onHome={home} onSection={select} onToggle={switchOff}/>
+    <Header mode="archive" section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff}/>
     {!section && <><main className="index-screen" aria-label="MIXLAB 아카이브">
       <div className="deck-menu">{menus.map(m =>
         <button key={m.id} data-front={m.id} className="front-card" onClick={e => select(m.id,e.currentTarget)} aria-label={m.name+' · '+m.ko}>

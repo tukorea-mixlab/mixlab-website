@@ -31,10 +31,12 @@ export default function FlatDetail({ item, section, onBack, entries, questionId 
   const illustration = contact ? '' : item.image;
   const href = !contact && item.link ? safeLink(item.link) : '';
   const email = href.startsWith('mailto:');
+  const faculty = section === 'People' && item.kind === 'director';
   const portfolio = section.toLowerCase().includes('people') || item.id.startsWith('director-') || /교수|연구원/.test(item.label);
-  const hasLabel = !contact && !!item.label && ![item.title, item.summary, section].some(text => text.toLowerCase() === item.label.toLowerCase());
+  const hasLabel = !contact && !faculty && !!item.label && ![item.title, item.summary, section].some(text => text.toLowerCase() === item.label.toLowerCase());
   return (
-    <article className={'flat-detail' + (contact ? ' contact-detail' : portfolio ? ' flat-detail-person' : item.projectTypes ? ' flat-detail-project' : '')} aria-labelledby="flat-detail-title">
+    <article className={'flat-detail' + (contact ? ' contact-detail' : portfolio ? ' flat-detail-person' : item.projectTypes ? ' flat-detail-project' : '')}
+      data-kind={item.kind} aria-labelledby="flat-detail-title">
       <div className="flat-detail-inner">
         <button className="flat-detail-back" type="button" onClick={onBack}>
           <BackIcon/> Back
@@ -44,7 +46,9 @@ export default function FlatDetail({ item, section, onBack, entries, questionId 
             <h1 id="flat-detail-title">{item.title}</h1>
             {hasLabel && <p className="flat-detail-label">{item.label}</p>}
             {item.summary && item.summary !== item.title && <p className="flat-detail-summary">{item.summary}</p>}
-            {href && <a className="flat-detail-link" href={href}>{email ? href.slice(7) : '관련 링크 열기'} <span aria-hidden="true">↗</span></a>}
+            {faculty && email
+              ? <p className="flat-detail-email">{href.slice(7)}</p>
+              : href && <a className="flat-detail-link" href={href}>{email ? href.slice(7) : '관련 링크 열기'} <span aria-hidden="true">↗</span></a>}
           </div>
           {illustration && <figure className="flat-detail-illustration"><img src={illustration} alt={item.title} /></figure>}
         </div>

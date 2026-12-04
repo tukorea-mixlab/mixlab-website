@@ -89,3 +89,4 @@ body,dialog,input,button,textarea,select,code,kbd,pre,samp {
 }
 
 .detail:is([data-kind="project"],[data-kind="tool"]) .detail-image {aspect-ratio:16/9;object-fit:contain}
+.director img[src^="/media/portrait-"], .members img[src^="/media/portrait-"], .detail-image.portrait[src^="/media/portrait-"] {background:#eeefed}

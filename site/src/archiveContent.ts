@@ -9,9 +9,14 @@ export const menus=[
 ] as const;
 export type Section=typeof menus[number]['id'];
 export type ProjectType='research'|'tools';
-export type Slide={id:string;title:string;image:string;color:string;label:string;summary:string;body:string;link?:string;projectTypes?:ProjectType[]};
+export type Slide={id:string;kind?:Entry['kind'];title:string;image:string;color:string;label:string;summary:string;body:string;link?:string;projectTypes?:ProjectType[]};
 export const frameColors={blue:'#5872ff',sky:'#9acdf7',silver:'#e5e7eb',lilac:'#bdb6e4'} as const;
 const {blue,sky,silver}=frameColors;
+// Portrait SVGs display an original photograph through its silhouette mask.
+export function isArchiveGraphic(src:string){
+  return /\/logo\./i.test(src) || (/\.svg(?:[?#]|$)/i.test(src) && !src.startsWith('/media/portrait-'));
+}
+const undergraduateLabel='학부 연구원';
 type FrameItem=Pick<Slide,'color'|'label'>;
 export function frameStock(item:FrameItem,active:false):keyof typeof frameColors;
 export function frameStock(item:FrameItem,active:true):'blue'|'menu-blue';
@@ -27,7 +32,7 @@ export function frameStock(item:FrameItem,active:boolean){
 }
 // Role colours remain legible while the selection accent moves along the rail.
 export function frameAccentStrength(item:FrameItem){
-  if(item.label==='학부 연구생')return .18;
+  if(item.label===undergraduateLabel)return .18;
   if(item.label==='석사 연구원')return .32;
   return 1;
 }
@@ -41,7 +46,7 @@ export function makeArchive(entries:Entry[]):Record<Section,Slide[]>{
   const from=(r:Entry,label:string,color:string):Slide=>({...r,label,color});
   const people=[...published('director'),...published('person')].map(r=>{
     const director=r.kind==='director', master=/master/i.test(r.group);
-    return from(r,director?'지도교수':master?'석사 연구원':'학부 연구생',director?blue:master?sky:silver);
+    return from(r,director?'지도교수':master?'석사 연구원':undergraduateLabel,director?blue:master?sky:silver);
   });
   const projects=new Map<string,Slide>();
   for(const entry of [...published('project'),...published('tool')]){
