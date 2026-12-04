@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { frameAccentStrength,frameStock,isArchiveGraphic } from './archiveContent';
+import { archiveGraphicScale,frameAccentStrength,frameStock } from './archiveContent';
 import { createArchiveFocus } from './ArchiveFocus';
 import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
 
@@ -305,16 +305,17 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         if(leaf&&openableSlot(props,Number(leaf.dataset.domSlot))){const offset=Number(leaf.dataset.offset);pickedOffset.current=offset;props.onOpen(offset)}}}}>
     <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>{Array.from({length:12},(_,i)=>['#9da9ad','#849095','#d2dadd','#768185','#bac7cc','#879498'][i%6]).map((c,i)=><polygon key={i} data-rail="" fill={c}/>)}</svg>
     {Array.from({length:count},(_,i)=>{const item=props.items[i%props.items.length];
-      const graphic=isArchiveGraphic(item.image);
+      const graphicScale=archiveGraphicScale(item.image);
+      const printSize=(graphicScale??1)*100+'%';
       return <div key={i} data-dom-slot={i}
       onPointerEnter={()=>{hover.current=i;wake.current?.()}} onPointerLeave={()=>{if(hover.current===i){hover.current=-1;wake.current?.()}}}
       style={{display:'none',position:'absolute',left:0,top:0,width:448,height:268.8,transformOrigin:'0 0'}}>
       <div data-panel="" style={{position:'absolute',inset:0,transformOrigin:'100% 100%',filter:'drop-shadow(1px 2px 2px #273e5440)'}}>
-        <div style={{position:'absolute',inset:'8.203125% 5.416667%',display:'grid',placeItems:'center',background:graphic?'#6b758b':item.image?'#eeefed':'linear-gradient(130deg,#817598,#c7cee1)',overflow:'hidden',borderRadius:4}}>
+        <div style={{position:'absolute',inset:'8.203125% 5.416667%',display:'grid',placeItems:'center',background:graphicScale?'#6b758b':item.image?'#eeefed':'linear-gradient(130deg,#817598,#c7cee1)',overflow:'hidden',borderRadius:4}}>
           {item.image?<img src={item.image} alt={item.title} draggable={false} onLoad={e=>{
             const img=e.currentTarget;
             if(/프로젝트|디자인 도구/.test(item.label)&&img.naturalWidth/img.naturalHeight>=1.4)img.style.objectFit='cover';
-          }} style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',width:graphic?'68%':'100%',height:graphic?'68%':'100%',objectFit:'contain'}}/>:<strong>{item.title}</strong>}
+          }} style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',width:printSize,height:printSize,objectFit:'contain'}}/>:<strong>{item.title}</strong>}
         </div><img data-skin="" src={frameUrl(frameStock(item,false))} alt="" draggable={false} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}/>
         <img data-accent="" src={frameUrl(frameStock(item,true))} alt="" draggable={false} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',opacity:0}}/>
       </div>{[4.91,86.16].map(x=><span key={x} style={{position:'absolute',left:x+'%',bottom:'-4.61%',width:'8.93%',height:'10.08%',background:'linear-gradient(90deg,#fff8,#49595d55), url(/media/railphoto/steel.png) center/cover',border:'1px solid #939e9f',borderRadius:2,pointerEvents:'none'}}/>)}

@@ -12,9 +12,11 @@ export type ProjectType='research'|'tools';
 export type Slide={id:string;kind?:Entry['kind'];title:string;image:string;color:string;label:string;summary:string;body:string;link?:string;projectTypes?:ProjectType[]};
 export const frameColors={blue:'#5872ff',sky:'#9acdf7',silver:'#e5e7eb',lilac:'#bdb6e4'} as const;
 const {blue,sky,silver}=frameColors;
-// Portrait SVGs display an original photograph through its silhouette mask.
-export function isArchiveGraphic(src:string){
-  return /\/logo\./i.test(src) || (/\.svg(?:[?#]|$)/i.test(src) && !src.startsWith('/media/portrait-'));
+// Fraction of the card window occupied by a graphic. Photos use their natural framing.
+export function archiveGraphicScale(src:string){
+  const standard = 0.68;
+  if (/^\/media\/(?:identity|area)-\d+\.svg(?:[?#]|$)/i.test(src)) return standard * 0.7;
+  if (/\/logo\./i.test(src) || (/\.svg(?:[?#]|$)/i.test(src) && !src.startsWith('/media/portrait-'))) return standard;
 }
 const undergraduateLabel='학부 연구원';
 type FrameItem=Pick<Slide,'color'|'label'>;
