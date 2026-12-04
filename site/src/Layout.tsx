@@ -1,11 +1,11 @@
-import { menus, type Section, type Slide } from './archiveContent';
+import { menus, type Section } from './archiveContent';
 import { type Entry } from './data';
 import { HeaderSearch } from './SiteSearch';
 
 const classicMenu:Record<Section,string> = {about:'/aboutus', people:'/people', project:'/project', contact:'/qna'};
-type HeaderProps = {section?:Section; reading:boolean; entries:Entry[]} & (
+type HeaderProps = {section?:Section|'search'; reading:boolean; entries:Entry[]} & (
   {mode:'classic'} |
-  {mode:'archive'; projects:Slide[]; onHome:()=>void; onSection:(section:Section)=>void; onToggle:()=>void}
+  {mode:'archive'; searchQuery:string; onArchiveSearch:(value:string)=>void; onHome:()=>void; onSection:(section:Section)=>void; onToggle:()=>void}
 );
 
 export function Header(props:HeaderProps) {
@@ -28,7 +28,8 @@ export function Header(props:HeaderProps) {
             } : undefined}>{item.id==='project' ? 'Project' : item.name}</a>)}
         </nav>}
       <div className="op-head-tools">
-        <HeaderSearch entries={props.entries} archiveProjects={interactive ? props.projects : undefined}/>
+        <HeaderSearch entries={props.entries} searchQuery={interactive ? props.searchQuery : undefined}
+          onArchiveSearch={interactive ? props.onArchiveSearch : undefined}/>
         {!props.reading &&
         <button type="button" role="switch" aria-label="3D 모드" aria-checked={interactive}
           className={'op-switch' + (interactive ? ' glass' : '')}

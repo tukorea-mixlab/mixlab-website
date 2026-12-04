@@ -102,9 +102,9 @@ function createStageMotionClock(initialPhase:StageProps['phase']){
   return {step(phase:StageProps['phase'],dt:number){
     if(phase!==last){last=phase;elapsed=0;announced=false}
     const filtering=phase==='filter-out'||phase==='filter-in';
-    const duration=phase==='extract' ? EXTRACT_SECONDS : (filtering ? .34 : 0);
+    const duration=phase==='extract' ? EXTRACT_SECONDS : phase==='filter-out' ? .48 : .56;
     elapsed+=Math.min(dt,.05);
-    const progress=duration?smooth(elapsed/duration):1;
+    const progress=filtering?THREE.MathUtils.smootherstep(elapsed,0,duration):smooth(elapsed/duration);
     const finished=(filtering||phase==='extract')&&progress===1&&!announced;
     if(finished)announced=true;
     return {lift:filtering?(phase==='filter-out'?progress:1-progress):0,
@@ -137,6 +137,9 @@ function openableSlot(state:StageProps,slot:number){
   return state.openableId ? state.items[slot%state.items.length]?.id===state.openableId : state.canOpen!==false;
 }
 const focusCoverage=(depth:number)=>clamp(1-Math.abs(depth),0,1);
+const browseSpan=(aspect:number)=>Math.max(clamp(6.38/aspect,3.52,4.16),4.25/aspect);
+// Leave enough clearance for the nearest plate at the oblique browsing angle.
+const filterTravel=(aspect:number)=>browseSpan(aspect)+3;
 function requestMove(state:StageProps,delta:number){
   if(state.items.length>1&&(state.circular||state.index+delta>=0&&state.index+delta<state.items.length))state.onMove(delta);
 }
@@ -144,7 +147,7 @@ function poseCamera(camera:THREE.PerspectiveCamera,w:number,h:number,introWidth:
   const aspect=w/h;
   const frontWidth=origin?.width||introWidth||Math.min(w*.72,h*.60*5/3);
   const frontSpan=CARD_WIDTH*h/frontWidth;
-  const macroSpan=Math.max(clamp(6.38/aspect,3.52,4.16),4.25/aspect);
+  const macroSpan=browseSpan(aspect);
   // Interpolate projected size so the first part of the move visibly enlarges the source card.
   const span=1/lerp(1/frontSpan,1/macroSpan,orbit)*(1-.34*extract);
   const distance=span/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
@@ -301,6 +304,7 @@ function StillStage(props: StageProps & {started:IntroClock}) {
       if(!firstPaint)firstPaint=now;
       const coverOpacity=intro?1-smooth(Math.min(elapsed-.09,(now-firstPaint)/1000)/.23):0;
       showCover(cover,coverOpacity);
+      const filterRise=filterLift*filterTravel(w/h)*100;
       cards.forEach((card,i)=>{
         const {slot,z}=slideDepth(i,position,count,orbit,circular);
         const frontHidden=slot<-.05&&orbit<.54;
@@ -316,7 +320,7 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         const lift=isActive&&accessible&&hover.current===i&&!press.current?1:0;
         updateSpring(lifts,velocities,i,lift,dt);
         if(Math.abs(lifts[i]-lift)>.0001||Math.abs(velocities[i])>.001)springMoving=true;
-        const raise=3.5*lifts[i]+(isActive?extract*249:0)+filterLift*800;
+        const raise=3.5*lifts[i]+(isActive?extract*249:0)+filterRise;
         panels[i].style.transform='translateY('+(-raise)+'px) rotate('+(1.35*lifts[i])+'deg)';
         card.dataset.offset=String(offset);
         card.style.cursor=accessible?'pointer':'grab';
@@ -646,6 +650,7 @@ export default function ArchiveStage(props: StageProps) {
       if(items!==state.items)replaceSlides(state);
       if(!prepared)return false;
       const {lift,extract,finished}=clock.step(state.phase,dt);
+      const filterRise=lift*filterTravel(frameW/frameH);
       const extracting=state.phase==='extract',filtering=state.phase==='filter-out'||state.phase==='filter-in';
       if(needsPick){
         needsPick=false;
@@ -698,7 +703,7 @@ export default function ArchiveStage(props: StageProps) {
         if(group.position.z!==z||lifting||extracting||filtering)renderer.shadowMap.needsUpdate=true;
         setSlideActive(group,focusCoverage(depth));
         group.position.z=z;
-        setSlideLift(group,lifts[i]*.035+(i===activeSlot?extract*2.49:0)+lift*16,lifts[i]*.0235);
+        setSlideLift(group,lifts[i]*.035+(i===activeSlot?extract*2.49:0)+filterRise,lifts[i]*.0235);
       }
       const activeZ=slideDepth(activeSlot,position,total,orbit,circular).z;
       poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,extract,activeZ);

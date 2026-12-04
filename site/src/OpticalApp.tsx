@@ -6,6 +6,7 @@ import FieldFilter from './FieldFilter';
 import {Header, SiteCredit} from './Layout';
 import HomeIntro, {shouldPlayHomeIntro} from './HomeIntro';
 import {makeArchive, menus, type Section} from './archiveContent';
+import {archiveCardSection, searchArchiveCards} from './archiveSearch';
 import {readArchiveRoute, type ArchiveRoute as Route} from './archiveRoute';
 import {readEntries, seed} from './data';
 import './optical.css';
@@ -21,8 +22,12 @@ function route():Route {
 }
 function archiveUrl(view:Route) {
   if (!view.section) return '/#archive';
+  const params = new URLSearchParams();
+  if (view.filter) params.set('type',view.filter);
+  if (view.query) params.set('q',view.query);
+  if (view.questionId && view.read) params.set('question',view.questionId);
   return '/#archive/' + view.section + (view.id ? '/' + view.id : '') + (view.read ? '/read' : '')
-    + (view.filter ? '?type=' + view.filter : view.questionId && view.read ? '?question=' + encodeURIComponent(view.questionId) : '');
+    + (params.size ? '?' + params : '');
 }
 function initialFlat() {
   try {
@@ -56,12 +61,11 @@ export default function OpticalApp() {
   const [entries,setEntries] = useState(() => {try {return readEntries();} catch {return seed;}});
   const content = useMemo(() => makeArchive(entries), [entries]);
   const section = view.section;
-  const menu = menus.find(m => m.id === section);
+  const sectionName = menus.find(m => m.id === section)?.name || 'Search';
   const filter = view.filter;
-  const list = useMemo(() => {
-    if (!section) return [];
-    return section === 'project' && filter ? content.project.filter(item => item.projectTypes?.includes(filter)) : content[section];
-  }, [section,filter,content]);
+  const list = useMemo(() => section ? searchArchiveCards(content,entries,{
+    section:section === 'search' ? undefined : section, filter, query:view.query
+  }) : [], [section,filter,view.query,content,entries]);
   const oldQuestion = section === 'contact' && entries.some(r => r.kind === 'faq' && r.status === 'published' && r.id === view.id);
   let selectedId = view.id;
   if (section === 'contact') {
@@ -71,30 +75,32 @@ export default function OpticalApp() {
   }
   const index = Math.max(0,list.findIndex(item => item.id === selectedId));
   const current = list[index];
+  const cardSection = section === 'search' && current ? archiveCardSection(content,current) : section;
+  const cardSectionName = menus.find(m => m.id === cardSection)?.name || 'Search';
   const reading = !!(view.read && current);
-  const [retainedRail,setRetainedRail] = useState<Section>();
+  const [retainedRail,setRetainedRail] = useState<Route['section']>();
   useEffect(() => {
     if (flat || !section) setRetainedRail(undefined);
     else if (!reading) setRetainedRail(section);
     else setRetainedRail(previous => previous === section ? previous : undefined);
   },[flat,section,reading]);
-  const pendingFilter = useRef<Route|undefined>(undefined);
+  const [pendingFilter,setPendingFilter] = useState<Route>();
   const archive = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
-  const seenHint = useRef<Section|null>(null);
+  const seenHint = useRef<Route['section']>(undefined);
   const lastMenu = useRef<Section|null>(null);
   const backBtn = useRef<HTMLButtonElement>(null);
   const detailPane = useRef<HTMLDivElement>(null);
-  const canOpen = section !== 'about' || current?.id === 'publications';
-  const circular = section === 'project';
-  const title = section === 'project' ? current?.title.split(/[:：]\s+/)[0] : current?.title;
+  const canOpen = cardSection !== 'about' || current?.id === 'publications';
+  const circular = section === 'project' && list.length > 1;
+  const title = cardSection === 'project' ? current?.title.split(/[:：]\s+/)[0] : current?.title;
 
   function clearToast() {
     clearTimeout(toastTimer.current);
     setHint(false);
   }
   function resetMotion() {
-    pendingFilter.current = undefined;
+    setPendingFilter(undefined);
     setIntro('off');
     clearToast();
     setOrigin(undefined);
@@ -105,16 +111,16 @@ export default function OpticalApp() {
     setView(next);
   }
   function home() {
-    if (section) lastMenu.current = section;
+    if (section && section !== 'search') lastMenu.current = section;
     resetMotion();
-    seenHint.current = null;
+    seenHint.current = undefined;
     write({});
     window.scrollTo(0,0);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-front="'+(lastMenu.current||'about')+'"]')?.focus({preventScroll:true}));
   }
   function switchOff() {
     resetMotion();
-    seenHint.current = null;
+    seenHint.current = undefined;
     persist('flat');
     history.pushState({flat:true},'','/');
     setFlat(true);
@@ -132,7 +138,7 @@ export default function OpticalApp() {
     const change = () => {
       resetMotion();
       const next = route();
-      if (!next.section) seenHint.current = null;
+      if (!next.section) seenHint.current = undefined;
       setView(next);
       setFlat(initialFlat());
       window.scrollTo(0,0);
@@ -141,7 +147,7 @@ export default function OpticalApp() {
       persist('interactive');
       resetMotion();
       if (shouldPlayHomeIntro()) setIntro('film');
-      seenHint.current = null;
+      seenHint.current = undefined;
       write({});
       setFlat(false);
       window.scrollTo(0,0);
@@ -161,8 +167,8 @@ export default function OpticalApp() {
   }, []);
   useEffect(() => {
     if (flat) return;
-    document.title = (view.read && current ? current.title : menu?.name || 'Optical Archive')+' · MIXLAB';
-  }, [flat,view.read,current,menu]);
+    document.title = (view.read && current ? current.title : section ? sectionName : 'Optical Archive')+' · MIXLAB';
+  }, [flat,view.read,current,section,sectionName]);
   useEffect(() => {
     if (flat || section) return;
     const warm = () => { void loadStage(); };
@@ -175,7 +181,7 @@ export default function OpticalApp() {
   },[flat,section]);
 
   function select(cat:Section, button?:HTMLButtonElement) {
-    if (cat === section && !view.read) return;
+    if (cat === section && !view.read && !view.query && !pendingFilter) return;
     resetMotion();
     const card = button ?? (!section ? document.querySelector<HTMLButtonElement>('[data-front="'+cat+'"]') : null);
     const b = card?.getBoundingClientRect();
@@ -186,7 +192,7 @@ export default function OpticalApp() {
         frameMix:getComputedStyle(skin,'::after').opacity,ink:getComputedStyle(label).color});
     }
     lastMenu.current = cat;
-    seenHint.current = null;
+    seenHint.current = undefined;
     setDir(1);
     setPhase(b ? 'enter' : 'browse');
     const next = cat === section && view.read ? {section:cat,id:current?.id,filter} : {section:cat,id:content[cat][0]?.id};
@@ -195,8 +201,8 @@ export default function OpticalApp() {
     if (button) requestAnimationFrame(() => backBtn.current?.focus({preventScroll:true}));
   }
   function ready() {
-    setPhase(p => p === 'enter' ? 'browse' : p);
-    if (!section || seenHint.current === section || view.read) return;
+    if (phase === 'enter') setPhase(pendingFilter ? 'filter-out' : 'browse');
+    if (!section || seenHint.current === section || view.read || view.query) return;
     seenHint.current = section;
     setHint(true);
     clearTimeout(toastTimer.current);
@@ -207,27 +213,45 @@ export default function OpticalApp() {
     const n = circular ? ((index + delta) % list.length + list.length) % list.length : Math.max(0,Math.min(list.length-1,index+delta));
     if (n === index) return;
     setDir(Math.sign(delta));
-    write({section,id:list[n].id,filter},true);
+    write({...view,id:list[n].id},true);
+  }
+  function showFilteredRail(destination:Route) {
+    setPendingFilter(undefined);
+    write(destination,!!section && !reading);
+    setOrigin(undefined);
+    setPhase(destination.id ? 'filter-in' : 'browse');
+    if (!destination.section) setIntro('reveal');
+    window.scrollTo(0,0);
+  }
+  function requestFilter(query:Route['query'],type:Route['filter']) {
+    const scope = section === 'search' ? undefined : section;
+    const destination:Route = {section:scope || (query ? 'search' : undefined),query,filter:type};
+    if (destination.section) {
+      const hits = searchArchiveCards(content,entries,{section:scope,filter:type,query});
+      destination.id = hits.find(item => item.id === current?.id)?.id ?? hits[0]?.id;
+    }
+    clearToast();
+    if (reading || (section && !current)) {
+      showFilteredRail(destination);
+    } else {
+      setPendingFilter(destination);
+      if (phase === 'browse') setPhase('filter-out');
+    }
+  }
+  function search(value:string) {
+    const query = value.trim() || undefined;
+    if (query === (pendingFilter ? pendingFilter.query : view.query) && !reading) return;
+    if (!section && !query && !pendingFilter) return;
+    requestFilter(query,filter);
   }
   function setFilter(value:string) {
     if (section !== 'project' || phase !== 'browse') return;
-    const next = value === 'research' || value === 'tools' ? value : undefined;
-    if (next === filter) return;
-    const first = content.project.find(item => !next || item.projectTypes?.includes(next));
-    const item = current && (!next || current.projectTypes?.includes(next)) ? current : first;
-    clearToast();
-    const destination:Route = {section,id:item?.id,filter:next};
-    if (!current || !item) {write(destination,true); return;}
-    pendingFilter.current = destination;
-    setPhase('filter-out');
+    const type = value === 'research' || value === 'tools' ? value : undefined;
+    if (filter !== type) requestFilter(view.query,type);
   }
   function finishFilterPhase() {
-    if (phase === 'filter-out' && pendingFilter.current) {
-      const destination = pendingFilter.current;
-      pendingFilter.current = undefined;
-      write(destination,true);
-      setPhase('filter-in');
-    } else if (phase === 'filter-in') setPhase('browse');
+    if (phase === 'filter-out' && pendingFilter) showFilteredRail(pendingFilter);
+    else if (phase === 'filter-in') setPhase(pendingFilter ? 'filter-out' : 'browse');
   }
   function open() {
     if (!section || !current || phase !== 'browse' || view.read || !canOpen) return;
@@ -237,14 +261,15 @@ export default function OpticalApp() {
   }
   function finishExtraction() {
     if (phase !== 'extract' || !section || !current || reading) return;
-    write({section,id:current.id,read:true,filter});
+    if (pendingFilter) {showFilteredRail(pendingFilter);return;}
+    write({...view,id:current.id,read:true});
     setPhase('browse');
     window.scrollTo(0,0);
     requestAnimationFrame(() => detailPane.current?.focus({preventScroll:true}));
   }
   function backFromDetail() {
     if (history.state?.fromList && history.length > 1) {history.back();return;}
-    write({section,id:current?.id,filter},true);
+    write({section,id:current?.id,filter,query:view.query},true);
     setPhase('browse');
     window.scrollTo(0,0);
     requestAnimationFrame(() => backBtn.current?.focus({preventScroll:true}));
@@ -263,27 +288,28 @@ export default function OpticalApp() {
 
   if (flat) return <Classic location={location.pathname+location.search}/>;
   if (!section && intro === 'film') return <HomeIntro onFinish={finishIntro}/>;
-  return <div ref={archive} className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
+  return <div ref={archive} className={'optical '+(section ? reading ? 'is-read' : 'is-stage' : 'is-index')} data-phase={reading ? 'read' : section || phase === 'filter-out' ? phase : 'menu'} data-section={section}
     data-home-reveal={!section && intro === 'reveal' ? '' : undefined}
     style={phase==='enter' && origin ? {'--origin-frame':origin.frameMix,'--origin-ink':origin.ink} as CSSProperties : undefined}>
-    <Header mode="archive" entries={entries} projects={content.project} section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff}/>
+    <Header mode="archive" entries={entries} section={section} reading={reading} onHome={home} onSection={select} onToggle={switchOff}
+      searchQuery={(pendingFilter ? pendingFilter.query : view.query) || ''} onArchiveSearch={search}/>
     {!section && <><main className="index-screen" aria-label="MIXLAB 아카이브">
-      <div className="deck-menu">{menus.map(m =>
+      <div className="deck-menu" onAnimationEnd={e=>{if(e.target===e.currentTarget && phase==='filter-out') finishFilterPhase();}}>{menus.map(m =>
         <button key={m.id} data-front={m.id} className="front-card" onClick={e => select(m.id,e.currentTarget)} aria-label={m.name+' · '+m.ko}>
           <span className="front-face"><span className="slide-window"><span className="slide-name">{m.name}</span></span><span className="front-skin" aria-hidden="true"/></span>
         </button>
       )}</div>
     </main><footer className="index-credit"><SiteCredit/></footer></>}
     {reading && current && <div ref={detailPane} tabIndex={-1} className="reading-pane">
-      <FlatDetail item={current} section={menu!.name} onBack={backFromDetail} entries={entries} questionId={view.questionId || (oldQuestion ? view.id : undefined)}/>
+      <FlatDetail item={current} section={cardSectionName} onBack={backFromDetail} entries={entries} questionId={view.questionId || (oldQuestion ? view.id : undefined)}/>
     </div>}
-    {section && (!reading || retainedRail === section) && <main className="archive-screen" hidden={reading} aria-label={menu?.name+' 카드 아카이브'}>
+    {section && (!reading || retainedRail === section) && <main className="archive-screen" hidden={reading} aria-label={sectionName+' 카드 아카이브'}>
       {list.length > 0 && <Suspense fallback={origin && phase==='enter' ? <div className="menu-loading-face" aria-hidden="true" style={{left:origin.x,top:origin.y,width:origin.width,height:origin.height}}>
-        <div className="front-face"><span className="slide-window"><span className="slide-name">{menu!.name}</span></span><span className="front-skin"/></div></div> : null}>
-        <Stage key={section} items={list} index={index} phase={phase} suspended={reading} direction={dir} onMove={move} onOpen={open} onReady={ready} onExtractEnd={finishExtraction} onFilterPhaseEnd={finishFilterPhase} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={menu!.name}/>
+        <div className="front-face"><span className="slide-window"><span className="slide-name">{sectionName}</span></span><span className="front-skin"/></div></div> : null}>
+        <Stage key={section} items={list} index={index} phase={phase} suspended={reading} direction={dir} onMove={move} onOpen={open} onReady={ready} onExtractEnd={finishExtraction} onFilterPhaseEnd={finishFilterPhase} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={sectionName}/>
       </Suspense>}
       {!reading && <><div className="stage-top">
-        <button ref={backBtn} className="stage-back glass" type="button" onClick={home} aria-label={menu!.name+' · 전체 카드로 돌아가기'}><BackIcon/>{menu!.name}</button>
+        <button ref={backBtn} className="stage-back glass" type="button" onClick={home} aria-label={sectionName+' · 전체 카드로 돌아가기'}><BackIcon/>{sectionName}</button>
         {section === 'project' && <FieldFilter value={filter} disabled={phase !== 'browse'} onChange={setFilter}/>}
       </div>
       {current ? <>
@@ -291,7 +317,7 @@ export default function OpticalApp() {
           <button className="turn glass" aria-label="다음 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === list.length-1)} onClick={() => move(1)}><TurnIcon/></button>
           <button className="turn glass" aria-label="이전 카드" disabled={phase !== 'browse' || list.length < 2 || (!circular && index === 0)} onClick={() => move(-1)}><TurnIcon right/></button>
         </div>
-        {section === 'about' && !canOpen ? <div className="about-caption glass" aria-live="polite"><h1>{current.title}</h1><p>{current.body}</p></div> :
+        {cardSection === 'about' && !canOpen ? <div className="about-caption glass" aria-live="polite"><h1>{current.title}</h1><p>{current.body}</p></div> :
           <div className="stage-bottom">
             <div className="stage-caption" aria-live="polite" aria-atomic="true">
               {section !== 'about' && <span className="stage-count">{String(index+1).padStart(2,'0')} / {String(list.length).padStart(2,'0')}</span>}
@@ -300,7 +326,7 @@ export default function OpticalApp() {
             <button className="stage-view glass" onClick={() => open()} disabled={phase !== 'browse'}>View</button>
           </div>}
         {hint && phase === 'browse' && <div className="drag-toast glass" role="status">마우스로 드래그하여 넘기기</div>}
-      </> : <p className="optical-loading">공개된 카드가 없습니다.</p>}</>}
+      </> : <p className="archive-empty" role="status">{view.query ? '검색 결과가 없습니다.' : '공개된 카드가 없습니다.'}</p>}</>}
     </main>}
     {phase === 'extract' && <div className="whiteout" aria-hidden="true"/>}
   </div>;

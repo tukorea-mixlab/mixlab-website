@@ -1,24 +1,37 @@
 import {menus, type ProjectType, type Section} from './archiveContent';
-import {url, type Entry} from './data';
+import {parent, url, type Entry} from './data';
 
-export type ArchiveRoute = {section?:Section; id?:string; read?:boolean; filter?:ProjectType; questionId?:string};
+export type ArchiveRoute = {section?:Section|'search'; id?:string; read?:boolean; filter?:ProjectType; query?:string; questionId?:string};
 
 export function readArchiveRoute(hash:string):ArchiveRoute {
   const [path, query] = hash.slice(1).split('?');
   const [prefix, cat, id, action] = path.split('/');
-  if (prefix !== 'archive' || !menus.some(m => m.id === cat)) return {};
+  if (prefix !== 'archive' || (cat !== 'search' && !menus.some(m => m.id === cat))) return {};
   const params = new URLSearchParams(query);
+  const term = params.get('q')?.trim() || undefined;
+  if (cat === 'search' && !term) return {};
   const requested = params.get('type');
   const filter = cat === 'project' && (requested === 'research' || requested === 'tools') ? requested : undefined;
   const read = action === 'read' && (cat !== 'about' || id === 'publications');
-  const questionId = cat === 'contact' && id === 'faq' && read ? params.get('question') || undefined : undefined;
-  return {section:cat as Section, id, read, filter, questionId};
+  const questionId = (cat === 'contact' || cat === 'search') && id === 'faq' && read ? params.get('question') || undefined : undefined;
+  return {section:cat as ArchiveRoute['section'], id, read, filter, query:term, questionId};
 }
 
 // Archive bookmarks should lead to the same material in the mobile, two-dimensional site.
 export function classicArchivePath(hash:string, entries:Entry[]) {
-  const {section,id,read,filter,questionId} = readArchiveRoute(hash);
+  const view = readArchiveRoute(hash);
+  const {id,read,filter,questionId} = view;
+  let section = view.section;
   const published = (key?:string) => entries.find(row => row.id === key && row.status === 'published');
+  if (section === 'search') {
+    if (id === 'publications') section = 'about';
+    else if (id === 'faq' || id === 'apply' || id === 'directions') section = 'contact';
+    else {
+      const record = published(id);
+      if (record) return read ? url(record) : (parent[record.kind] || '') + '/';
+      return id ? '/aboutus/' : '/';
+    }
+  }
   if (section === 'about') {
     if (id !== 'publications') return '/aboutus/';
     const params = new URLSearchParams(hash.split('?')[1]);

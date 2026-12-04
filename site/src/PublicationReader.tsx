@@ -4,10 +4,6 @@ import { safeImage, safeLink, type Entry } from './data';
 import PublicationTable, { type PublicationKind } from './PublicationTable';
 import './publications.css';
 
-const readerPath = '/#archive/about/publications/read';
-function readerUrl(kind: PublicationKind) {
-  return kind === 'conference' ? readerPath + '?list=conference' : readerPath;
-}
 function subscribeToHash(notify: () => void) {
   window.addEventListener('hashchange', notify);
   return () => window.removeEventListener('hashchange', notify);
@@ -16,7 +12,20 @@ function subscribeToHash(notify: () => void) {
 export default function PublicationReader({ entries, onBack }: { entries: Entry[]; onBack: () => void }) {
   const hash = useSyncExternalStore(subscribeToHash, () => location.hash, () => '');
   const params = new URLSearchParams(hash.split('?')[1]);
-  const kind = params.get('list') === 'conference' ? 'conference' : 'journal';
+  const query = params.get('q');
+  const terms = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (kind:PublicationKind) => entries.some(row => row.kind === kind && row.status === 'published' &&
+    terms.every(term => [row.title,row.summary,row.body,row.tags,kind].join(' ').toLowerCase().includes(term)));
+  const defaultKind = terms.length && !matches('journal') && matches('conference') ? 'conference' : 'journal';
+  const requested = params.get('list');
+  const kind = requested === 'conference' || requested === 'journal' ? requested : defaultKind;
+  function readerUrl(kind:PublicationKind) {
+    const next = new URLSearchParams();
+    if (query) next.set('q',query);
+    if (kind === 'conference' || query) next.set('list',kind);
+    const path = hash.split('?')[0] || '#archive/about/publications/read';
+    return '/' + path + (next.size ? '?' + next : '');
+  }
   const record = entries.find(row => row.kind === kind && row.status === 'published' && row.id === params.get('record'));
   const url = readerUrl(kind);
   function back() {
