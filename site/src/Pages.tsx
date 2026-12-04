@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import {useRef, useState, type ReactNode} from 'react';
 import { categories,parent,publicEntries,safeImage,safeLink,url,type Entry } from './data';
 import BackIcon from './BackIcon';
 import Hero from './Hero';
@@ -29,15 +29,50 @@ function AboutSections({entries,home}:{entries:Entry[],home:boolean}){
  })}</div></Block>)}</>;
 }
 function Tags({value}:{value:string}){return value?<div className="tags">{value.split(',').map(t=><span key={t}>{t.trim()}</span>)}</div>:null}
+function GalleryCard({row:r}:{row:Entry}){
+ return <a className="tile" href={url(r)} aria-label={r.title}>{safeImage(r.image)&&<img loading="lazy" src={r.image} alt=""/>}<div className="tile-copy"><strong>{r.title}</strong>{r.summary&&<p>{r.summary}</p>}{r.kind==='person'&&<p>{r.body}</p>}<Tags value={r.tags}/></div></a>;
+}
 export function Gallery({rows,style=''}:{rows:Entry[],style?:string}){
  if(!rows.length)return <p>공개된 게시물이 없습니다.</p>;
- return <div className={'gallery '+style}>{rows.map(r=><a className="tile" href={url(r)} key={r.id} aria-label={r.title}>{safeImage(r.image)&&<img loading="lazy" src={r.image} alt=""/>}<div className="tile-copy"><strong>{r.title}</strong>{r.summary&&<p>{r.summary}</p>}{r.kind==='person'&&<p>{r.body}</p>}<Tags value={r.tags}/></div></a>)}</div>;
+ return <div className={'gallery '+style}>{rows.map(r=><GalleryCard key={r.id} row={r}/>)}</div>;
+}
+function FeaturedCarousel({entries}:Props){
+ const track=useRef<HTMLDivElement>(null);
+ const [index,setIndex]=useState(0);
+ const projects=publicEntries(entries,'project');
+ const byTitle=new Map(projects.map(row=>[row.title.trim().toLowerCase(),row]));
+ const cards=new Map<string,Entry>();
+ for(const row of [...publicEntries(entries,'featured'),...projects]){
+   const key=row.title.trim().toLowerCase();
+   if(!cards.has(key))cards.set(key,{...row,id:byTitle.get(key)?.id ?? row.id});
+ }
+ const rows=Array.from(cards.values());
+ if(rows.length<2)return <Gallery rows={rows} style="featured"/>;
+ const last=rows.length-1;
+ const current=Math.min(index,last);
+ function go(next:number){
+   const el=track.current;
+   if(el)el.scrollTo({left:(el.scrollWidth-el.clientWidth)*next/last,behavior:'auto'});
+ }
+ return <div className="featured-carousel" role="region" aria-label="추천 프로젝트" aria-roledescription="캐러셀">
+   <div className="featured-track" ref={track} onScroll={e=>{
+     const el=e.currentTarget,travel=el.scrollWidth-el.clientWidth;
+     if(travel>0)setIndex(Math.max(0,Math.min(last,Math.round(last*el.scrollLeft/travel))));
+   }}>
+     {rows.map(row=><GalleryCard key={row.id} row={row}/>)}
+   </div>
+   <div className="featured-paging">
+     <button type="button" aria-label="이전 프로젝트" disabled={current===0} onClick={()=>go(current-1)}><BackIcon/></button>
+     <span aria-live="polite" aria-atomic="true">{current+1} / {rows.length}</span>
+     <button type="button" aria-label="다음 프로젝트" disabled={current===last} onClick={()=>go(current+1)}><BackIcon/></button>
+   </div>
+ </div>;
 }
 export function About({entries,home=false,mobile=false}:Props&{home?:boolean;mobile?:boolean}){
  const news=publicEntries(entries,'news');
  const LabHeading=mobile?'h1':'h2';
  return <>{home&&!mobile&&<Hero/>}<article className={'wrap '+(home?'home-body':'about-body')}>{home?<LabHeading className="lab-heading"><span className="accent">MIX</span>LAB</LabHeading>:<h1 className="sr">About us</h1>}<AboutSections entries={entries} home={home}/>
- {home&&<><h2>Activities</h2><Block title="FEATURED"><p>{areaDesc}</p><Gallery rows={publicEntries(entries,'featured')} style="featured"/></Block></>}
+ {home&&<><h2>Activities</h2><Block title="FEATURED"><p>{areaDesc}</p>{mobile?<FeaturedCarousel entries={entries}/>:<Gallery rows={publicEntries(entries,'featured')} style="featured"/>}</Block></>}
  <section className="block"><h3><a href="/news">NEWS</a></h3>{!home&&<p>MIXLAB의 소식을 전합니다.</p>}<Gallery rows={home?news:news.slice(-2)} style="news"/></section>
  {!mobile&&<p className="section-link"><a href="/publication_journal">Publications <span aria-hidden="true">↗</span></a></p>}</article></>;
 }

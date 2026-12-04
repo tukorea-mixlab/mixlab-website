@@ -69,6 +69,38 @@
 .section-link {margin-top:32px}
 .section-link a {text-decoration:underline;text-underline-offset:4px}
 .members .tile img {object-position:center 5%}
+.featured-track {
+  display:flex;
+  position:relative;
+  gap:12px;
+  margin-top:20px;
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  scroll-snap-type:x mandatory;
+  scrollbar-width:none;
+}
+.featured-track::-webkit-scrollbar {display:none}
+.featured-track .tile {flex:0 0 100%;min-width:0;height:auto;scroll-snap-align:start;scroll-snap-stop:always}
+.featured-track .tile:focus-visible {outline-offset:-3px}
+.featured-paging {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  margin-top:6px;
+}
+.featured-paging button {display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+.featured-paging button:last-child svg {transform:rotate(180deg)}
+.featured-paging button:disabled {opacity:.32;cursor:default}
+.featured-paging span {min-width:36px;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:no-preference) {
+  .featured-track {scroll-behavior:smooth}
+}
+@media (scripting:none) {
+  .featured-paging {display:none}
+  .featured-track {scrollbar-width:thin}
+  .featured-track::-webkit-scrollbar {display:block}
+}
 .career-disclosure {display:flex;flex-direction:column}
 .career-disclosure > summary.minor {order:1;align-self:flex-start;margin:12px 0 0;cursor:pointer;list-style:none}
 .career-disclosure > summary::-webkit-details-marker {display:none}
