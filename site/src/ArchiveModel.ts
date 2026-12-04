@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {archiveToneMask} from './ArchiveFocus';
 import {frameAccentStrength,frameColors,frameStock} from './archiveContent';
 
@@ -18,6 +19,7 @@ const outline:Rect=[-2.214,outerBottom+.025,4.428,plateHeight-.050,.109];
 const aperture:Rect=[(208-atlasW/2)*units,outerBottom+(2300-2115)*units,3424*units,1926*units,38*units];
 const shapeCache = new Map<string, THREE.BufferGeometry>();
 const stock = new Map<string, THREE.Material>();
+let brushCanvas: HTMLCanvasElement | undefined;
 let brushing: THREE.CanvasTexture | undefined;
 
 function geometry(key: string, make: () => THREE.BufferGeometry) {
@@ -55,8 +57,7 @@ function ring(key: string, outer: Rect, hole: Rect | undefined, depth: number, b
     return geo;
   });
 }
-function brushMap() {
-  if (brushing) return brushing;
+function makeBrushCanvas() {
   const side=768,c=document.createElement('canvas');c.width=c.height=side;
   const ctx=c.getContext('2d')!;
   const pixels=ctx.createImageData(side,side);
@@ -68,11 +69,16 @@ function brushMap() {
     for(let x=0;x<side;x++) {
       fiber=fiber*.75+(rnd()-.5)*11;
       const p=(y*side+x)*4,v=band+fiber;
-      pixels.data.set([v,v,v,255],p);
+      pixels.data[p]=pixels.data[p+1]=pixels.data[p+2]=v;pixels.data[p+3]=255;
     }
   }
   ctx.putImageData(pixels,0,0);
-  brushing=new THREE.CanvasTexture(c);
+  return c;
+}
+function brushMap() {
+  if (brushing) return brushing;
+  brushCanvas??=makeBrushCanvas();
+  brushing=new THREE.CanvasTexture(brushCanvas);
   brushing.wrapS=brushing.wrapT=THREE.RepeatWrapping;
   brushing.repeat.set(2,3);
   return brushing;
@@ -146,8 +152,17 @@ function photographedFace(){
     position.push((x-atlasW/2)*units,plateCenter+(atlasH/2-y)*units,z);
     uv.push(x/atlasW,1-y/atlasH);
   }
-  vertex(0,atlasH,0);vertex(atlasW,atlasH,0);vertex(atlasW,0,0);vertex(0,0,0);
-  indices.push(0,1,2,0,2,3);
+  function strip(left:number,top:number,right:number,bottom:number){
+    const i=position.length/3;
+    vertex(left,bottom,0);vertex(right,bottom,0);vertex(right,top,0);vertex(left,top,0);
+    indices.push(i,i+1,i+2,i,i+2,i+3);
+  }
+  // The interior of every stock atlas has zero alpha. Leave a generous clear margin
+  // inside its actual bevel for mip filtering, but don't shade the entire photograph twice.
+  strip(0,0,atlasW,276);
+  strip(0,276,304,2029);
+  strip(3538,276,atlasW,2029);
+  strip(0,2029,atlasW,atlasH);
   const segments=80,profile=[[0,.017],[20,.020],[37,.020],[41,.019],[45,.016],[48,.010],[51,.003],[53,.0005]];
   for(const cy of [96,2208])for(const cx of [100,3740]){
     const start=position.length/3;
@@ -164,7 +179,12 @@ function photographedFace(){
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);
-  return g;
+  const back=g.clone().scale(1,1,-1).translate(0,0,-.106);
+  const backIndices=back.index!.array;
+  for(let i=0;i<backIndices.length;i+=3){
+    const old=backIndices[i+1];backIndices[i+1]=backIndices[i+2];backIndices[i+2]=old;
+  }
+  return mergeGeometries([g.translate(0,0,.106),back]);
 }
 function chrome() {return material('polished steel',()=>new THREE.MeshStandardMaterial({
   color:0xf5f5f0,metalness:.98,roughness:.2,envMapIntensity:1.1}));}
@@ -190,7 +210,8 @@ function mesh(geo:THREE.BufferGeometry,mat:THREE.Material,at:[number,number,numb
   m.position.set(...at);m.castShadow=true;m.receiveShadow=true;
   return m;
 }
-type Printed={mat:THREE.MeshBasicMaterial;texture:THREE.Texture;refs:number;alive:boolean;ready:Promise<void>};
+type Printed={mat:THREE.MeshBasicMaterial;texture?:THREE.Texture;refs:number;alive:boolean;ready:Promise<void>};
+const fallbackPrints=new Map<string,THREE.Texture>();
 const library=new Map<string,Printed>();
 const live=new Map<THREE.Group,{
   key:string;frameName:string;accentName:string;strength:number;weight:{value:number};
@@ -211,7 +232,11 @@ function exampleFilm(tint:string){
 }
 function film(item:SlideItem,key:string){
   const existing=library.get(key);if(existing){existing.refs++;return existing;}
-  const tex:THREE.Texture=new THREE.CanvasTexture(exampleFilm(item.color));tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
+  let tex=fallbackPrints.get(item.color);
+  if(!tex){
+    tex=new THREE.CanvasTexture(exampleFilm(item.color));tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
+    fallbackPrints.set(item.color,tex);
+  }
   const mat=printSurface(tex),scale={value:new THREE.Vector2(1,1)};
   const matte={value:new THREE.Color('#eeefed')};
   const prepare=mat.onBeforeCompile;
@@ -227,7 +252,7 @@ function film(item:SlideItem,key:string){
   };
   let finish!:()=>void;
   const ready=new Promise<void>(resolve=>{finish=resolve;});
-  const data:Printed={mat,texture:tex,refs:1,alive:true,ready};
+  const data:Printed={mat,refs:1,alive:true,ready};
   if(item.image.trim()){
     const image=new Image();image.crossOrigin='anonymous';
     image.onload=()=>{
@@ -251,11 +276,10 @@ function film(item:SlideItem,key:string){
         if(project&&ratio>=1.4)scale.value.set(Math.min(1,frame/ratio),Math.min(1,ratio/frame));
         else scale.value.set(Math.max(1,frame/ratio)/size,Math.max(1,ratio/frame)/size);
         if(isGraphic)matte.value.set('#6b758b');
-        // A placeholder may already own immutable WebGL storage at a different
-        // resolution. Allocate native stock for the print, then release the old map.
+        // The shared fallback is retained for other loading or missing photographs.
         const loaded=new THREE.Texture(source);
         loaded.colorSpace=THREE.SRGBColorSpace;loaded.anisotropy=8;loaded.needsUpdate=true;
-        mat.map=loaded;data.texture=loaded;tex.dispose();
+        mat.map=loaded;data.texture=loaded;
       }
       finish();
     };
@@ -297,6 +321,20 @@ function carriageRunner(){
   const g=new THREE.ExtrudeGeometry(s,{depth:.574,bevelEnabled:true,bevelThickness:.004,bevelSize:.004,bevelSegments:2});
   g.translate(0,0,-.287);return brushedAlongRail(g);
 }
+function carriageMetal(){
+  const shoe=brushedAlongRail(shoeGeometry()),runner=carriageRunner();
+  return mergeGeometries([-runnerX,runnerX].flatMap(x=>[
+    shoe.clone().translate(x,0,0),runner.clone().translate(x,0,0)
+  ]));
+}
+function carriageRubber(){
+  return mergeGeometries([-runnerX,runnerX].flatMap(x=>[
+    new THREE.BoxGeometry(.285,.016,.48).translate(x,-.219,0),
+    new THREE.BoxGeometry(.369,.108,.027).translate(x,.223,-.1325),
+    new THREE.BoxGeometry(.369,.108,.027).translate(x,.223,.1325),
+    new THREE.BoxGeometry(.36,.032,.235).translate(x,.1615,0)
+  ]));
+}
 export function createSlide(item:SlideItem){
   const g=new THREE.Group();g.name='Optical slide · '+item.title;g.userData.isSlide=true;
   const frameName=frameStock(item,false),tint=frameColors[frameName];
@@ -306,35 +344,21 @@ export function createSlide(item:SlideItem){
   const core=mesh(ring('thick cut polished acrylic',outline,aperture,.133,.025),edge);
   const face=geometry('photographed face',photographedFace);
   const finish=frameEmulsion(frameName,accentName,weight);
-  const front=mesh(face,finish,[0,0,.106]);
-  const rear=mesh(geometry('back of frame',()=>{
-    const back=face.clone().scale(1,1,-1),indices=Array.from(back.index!.array);
-    for(let i=0;i<indices.length;i+=3)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
-    back.setIndex(indices);return back;
-  }),front.material,[0,0,-.106]);
-  front.castShadow=rear.castShadow=false;
+  const frame=mesh(face,finish);
+  frame.castShadow=false;
   const insert=new THREE.Group();insert.name='Liftable acrylic plate';g.add(insert);
-  insert.add(core,front,rear);
+  insert.add(core,frame);
   const key=JSON.stringify([item.image,tint]);
   const print=film(item,key);
-  const filmPlane=geometry('image plane',()=>new THREE.PlaneGeometry(aperture[2]+.24,aperture[3]+.15));
+  const filmPlane=geometry('two-sided image',()=>{
+    const front=new THREE.PlaneGeometry(aperture[2]+.24,aperture[3]+.15);
+    const back=front.clone().rotateY(Math.PI).translate(0,0,-.008);
+    return mergeGeometries([front.translate(0,0,.008),back]);
+  });
   const cx=aperture[0]+aperture[2]/2,cy=aperture[1]+aperture[3]/2;
-  const a=mesh(filmPlane,print.mat,[cx,cy,.008]);
-  const b=mesh(filmPlane,print.mat,[cx,cy,-.008]);b.rotation.y=Math.PI;
-  a.castShadow=b.castShadow=false;insert.add(a,b);
-
-  const shoe=geometry('slotted carriage',()=>brushedAlongRail(shoeGeometry()));
-  for(const x of [-runnerX,runnerX]){
-    g.add(mesh(geometry('captive carriage runner',carriageRunner),steel(),[x,0,0]));
-    const bearing=geometry('runner wear pad',()=>new THREE.BoxGeometry(.285,.016,.48));
-    g.add(mesh(bearing,dark(),[x,-.219,0]));
-    const carriage=mesh(shoe,steel(),[x,0,0]);g.add(carriage);
-    // Narrow black elastomer pads sit between the optical plastic and the steel jaws.
-    const pad=geometry('liner',()=>new THREE.BoxGeometry(.369,.108,.027));
-    for(const side of [-1,1])g.add(mesh(pad,dark(),[x,.223,side*.1325]));
-    const bed=geometry('cushioned shoe bed',()=>new THREE.BoxGeometry(.36,.032,.235));
-    g.add(mesh(bed,dark(),[x,.1615,0]));
-  }
+  const image=mesh(filmPlane,print.mat,[cx,cy,0]);
+  image.castShadow=false;insert.add(image);
+  g.add(mesh(geometry('carriage metal',carriageMetal),steel()),mesh(geometry('carriage pads',carriageRubber),dark()));
   live.set(g,{key,frameName,accentName,strength:frameAccentStrength(item),weight,insert,face:finish,edge,baseEdge,accentEdge});return g;
 }
 export function whenSlideReady(group:THREE.Group): Promise<void>{
@@ -366,7 +390,7 @@ export function disposeSlide(group:THREE.Group){
   const obj=live.get(group);if(!obj)return;
   const entry=library.get(obj.key);
   if(entry&&--entry.refs===0){
-    entry.alive=false;entry.mat.dispose();entry.texture.dispose();library.delete(obj.key);
+    entry.alive=false;entry.mat.dispose();entry.texture?.dispose();library.delete(obj.key);
   }
   obj.face.dispose();obj.edge.dispose();
   group.traverse(child=>{if(child instanceof THREE.InstancedMesh)child.dispose()});
@@ -408,4 +432,5 @@ export function disposeArchiveModels(){
   for(const group of Array.from(live.keys()))disposeSlide(group);
   shapeCache.forEach(g=>g.dispose());shapeCache.clear();
   stock.forEach(m=>m.dispose());stock.clear();photos.forEach(t=>t.dispose());photos.clear();photoReady.clear();brushing?.dispose();brushing=undefined;
+  fallbackPrints.forEach(t=>t.dispose());fallbackPrints.clear();
 }

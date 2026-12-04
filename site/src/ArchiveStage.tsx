@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { frameAccentStrength,frameStock } from './archiveContent';
 import { createArchiveFocus } from './ArchiveFocus';
-import { createHolder, createSlide, disposeArchiveModels, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
+import { createHolder, createSlide, disposeArchiveModels, disposeSlide, setSlideActive, setSlideLift, whenSlideReady } from './ArchiveModel';
 
 type ArchiveItem = { id: string; title: string; image: string; color: string; label: string };
 type IntroClock={current:number};
@@ -20,6 +20,7 @@ type StageProps = {
   introTitle?: string;
   canOpen?: boolean;
   openableId?: string;
+  suspended?: boolean;
   onMove: (delta: number) => void;
   onOpen: (offset?: number) => void;
   onReady: () => void;
@@ -29,6 +30,37 @@ const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 const mod = THREE.MathUtils.euclideanModulo;
 const smooth = (t: number) => { const u = clamp(t, 0, 1); return u * u * (3 - 2 * u); };
+
+// Only a moving stage needs another frame. Events and completed assets wake a settled stage.
+function stageFrames(draw:(now:number,dt:number)=>boolean, suspended:()=>boolean, resetPointer:()=>void) {
+  let pending=0,last=0,closed=false;
+  function wake(){
+    if(closed)return;
+    if(document.hidden||suspended()){
+      cancelAnimationFrame(pending);pending=0;last=0;
+      resetPointer();
+    }else if(!pending)pending=requestAnimationFrame(frame);
+  }
+  function frame(now:number){
+    pending=0;
+    const dt=last?Math.min(.1,(now-last)/1000):1/60;
+    last=now;
+    if(draw(now,dt))wake();
+    else last=0;
+  }
+  document.addEventListener('visibilitychange',wake);
+  return {wake,dispose(){
+    closed=true;
+    cancelAnimationFrame(pending);
+    document.removeEventListener('visibilitychange',wake);
+  }};
+}
+
+function useStageWake(props:StageProps){
+  const wake=useRef<(()=>void)|null>(null);
+  useLayoutEffect(()=>{wake.current?.()},[props.index,props.phase,props.direction,props.reduced,props.canOpen,props.openableId,props.introOrigin,props.introWidth,props.suspended]);
+  return wake;
+}
 
 function paperShadow() {
   const tile = document.createElement('canvas');
@@ -157,6 +189,7 @@ function showCover(cover:HTMLElement|null,amount:number){
 function StillStage(props: StageProps & {started:IntroClock}) {
   const host=useRef<HTMLDivElement>(null);
   const live=useRef(props);live.current=props;
+  const wake=useStageWake(props);
   const press=useRef<{x:number;y:number;id:number;moved:boolean}|null>(null);
   const hover=useRef(-1),drag=useRef(0),pickedOffset=useRef<number|null>(null);
   const circular=props.circular===true && props.items.length>1;
@@ -171,26 +204,30 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     const accents=cards.map(card=>card.querySelector<HTMLImageElement>('[data-accent]')!);
     const panels=cards.map(card=>card.querySelector<HTMLElement>('[data-panel]')!);
     const lifts=new Float32Array(count),velocities=new Float32Array(count);
-    let frame=0,dead=false,prepared=false;
+    let dead=false,prepared=false;
     let selected=live.current.index,target=selected,position=selected,lastPhase=live.current.phase;
-    let phaseStart=props.started.current||performance.now(),previous=performance.now(),firstPaint=0,announced=false;
-    let painted=false,lastW=0,lastH=0,lastHover=-2,lastDrag=Infinity,lastSelection=-1;
+    let phaseStart=props.started.current||performance.now(),firstPaint=0,announced=false;
+    const frames=stageFrames(tick,()=>!!live.current.suspended,()=>{
+      const id=press.current?.id;
+      press.current=null;hover.current=-1;drag.current=0;
+      if(id!==undefined&&root.hasPointerCapture(id))root.releasePointerCapture(id);
+    });
+    wake.current=frames.wake;
     const photo=live.current.items[selected];
     const sources=[frameUrl(frameStock(photo,true)),frameUrl(frameStock(photo,false)),photo.image].filter(Boolean);
     Promise.all(sources.map(src=>{const img=new Image();img.src=src;return img.decode().catch(()=>{})})).then(()=>{
-      if(!dead)prepared=true
+      if(!dead){prepared=true;frames.wake()}
     });
     const point=new THREE.Vector3();
     function project(x:number,y:number,z:number,w:number,h:number){
       point.set(x,y,z).project(camera);
       return {x:(point.x+1)*w/2,y:(1-point.y)*h/2};
     }
-    function tick(now:number){
-      if(dead)return;frame=requestAnimationFrame(tick);
-      if(!prepared)return;
+    function tick(now:number,dt:number){
+      if(!prepared||live.current.suspended)return false;
       const state=live.current,w=root!.clientWidth,h=root!.clientHeight;
-      const dt=Math.min(.1,(now-previous)/1000);previous=now;
-      if(state.phase!==lastPhase){lastPhase=state.phase;phaseStart=now;painted=false}
+      if(!w||!h)return false;
+      if(state.phase!==lastPhase){lastPhase=state.phase;phaseStart=now}
       if(state.phase==='extract'&&pickedOffset.current!==null){
         target+=pickedOffset.current;pickedOffset.current=null;selected=state.index;hover.current=-1;
       }else if(state.index!==selected){
@@ -205,9 +242,7 @@ function StillStage(props: StageProps & {started:IntroClock}) {
       const goal=circular?rawGoal:clamp(rawGoal,0,count-1);
       const moving=Math.abs(position-goal)>.001;
       position=!moving||state.reduced?goal:lerp(position,goal,1-Math.exp(-11*dt));
-      const springMoving=velocities.some(v=>Math.abs(v)>.001);
-      if(painted&&announced&&!intro&&!moving&&!springMoving&&w===lastW&&h===lastH&&target===lastSelection&&hover.current===lastHover&&drag.current===lastDrag&&!(state.phase==='extract'&&elapsed<EXTRACT_SECONDS+.1))return;
-      painted=true;lastW=w;lastH=h;lastSelection=target;lastHover=hover.current;lastDrag=drag.current;
+      let springMoving=false;
       const active=circular?mod(target,count):target,activeZ=slideDepth(active,position,count,orbit,circular).z;
       poseCamera(camera,w,h,state.introWidth,state.introOrigin,orbit,extract,activeZ);
       if(!firstPaint)firstPaint=now;
@@ -224,7 +259,9 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         card.style.zIndex=String(Math.round(20-slot*2));
         card.style.transform=plateTransform(camera,w,h,z+.106);
         const accessible=openableSlot(state,i)&&state.phase==='browse';
-        updateSpring(lifts,velocities,i,accessible&&hover.current===i&&!press.current?1:0,dt,state.reduced);
+        const lift=accessible&&hover.current===i&&!press.current?1:0;
+        updateSpring(lifts,velocities,i,lift,dt,state.reduced);
+        if(Math.abs(lifts[i]-lift)>.0001||Math.abs(velocities[i])>.001)springMoving=true;
         panels[i].style.transform='translateY('+(-3.5*lifts[i]-(isActive?extract*249:0))+'px) rotate('+(1.35*lifts[i])+'deg)';
         card.dataset.offset=String(clickOffset(i,active,count,circular));
         card.style.cursor=accessible?'pointer':'grab';
@@ -241,23 +278,26 @@ function StillStage(props: StageProps & {started:IntroClock}) {
         r.style.opacity=String(smooth((orbit-.14)/.56));
       });
       if(!announced&&state.phase!=='extract'&&(!intro||elapsed>=INTRO_SECONDS&&coverOpacity===0)){announced=true;state.onReady()}
+      return moving||springMoving||intro&&!announced||state.phase==='extract'&&extract<1;
     }
-    frame=requestAnimationFrame(tick);
-    return ()=>{dead=true;cancelAnimationFrame(frame)};
-  },[count,contentKey,circular,props.started]);
+    const observer=new ResizeObserver(frames.wake);
+    observer.observe(root);
+    return ()=>{dead=true;wake.current=null;frames.dispose();observer.disconnect()};
+  },[count,contentKey,circular,props.started,wake]);
   if(!count)return null;
   return <div ref={host} data-archive-fallback="true" style={{position:'absolute',inset:0,background:sweepBackground,touchAction:'pan-y',overflow:'hidden',cursor:'grab'}}
     role={props.canOpen===false?'group':'button'} tabIndex={0} aria-label={props.canOpen===false?'소개 카드 좌우 탐색':props.items[props.index]?.title+' 열기'}
     onKeyDown={e=>{if(props.canOpen!==false&&props.phase==='browse'&&(e.key==='Enter'||e.key===' ')){e.preventDefault();props.onOpen()}}}
-    onPointerDown={e=>{if(!e.isPrimary||e.button!==0||props.phase!=='browse')return;press.current={x:e.clientX,y:e.clientY,id:e.pointerId,moved:false};e.currentTarget.setPointerCapture(e.pointerId)}}
+    onPointerDown={e=>{if(!e.isPrimary||e.button!==0||props.phase!=='browse')return;press.current={x:e.clientX,y:e.clientY,id:e.pointerId,moved:false};e.currentTarget.setPointerCapture(e.pointerId);wake.current?.()}}
     onPointerMove={e=>{const p=press.current;if(p&&p.id===e.pointerId){
       const dx=e.clientX-p.x;
       if(Math.hypot(dx,e.clientY-p.y)>=10)p.moved=true;
       drag.current=clamp(dx/Math.max(110,Math.min(230,e.currentTarget.clientWidth*.18)),-1,1);
+      wake.current?.();
     }}}
-    onLostPointerCapture={()=>{press.current=null;drag.current=0}}
-    onPointerCancel={()=>{press.current=null;drag.current=0}}
-    onPointerUp={e=>{const p=press.current;if(!p||e.pointerId!==p.id)return;press.current=null;drag.current=0;
+    onLostPointerCapture={()=>{press.current=null;drag.current=0;wake.current?.()}}
+    onPointerCancel={()=>{press.current=null;drag.current=0;wake.current?.()}}
+    onPointerUp={e=>{const p=press.current;if(!p||e.pointerId!==p.id)return;press.current=null;drag.current=0;wake.current?.();
       if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
       const dx=e.clientX-p.x,dy=e.clientY-p.y;
       if(Math.abs(dx)>24&&Math.abs(dx)>Math.abs(dy)*.8)requestMove(props,dx>0?1:-1);
@@ -267,7 +307,7 @@ function StillStage(props: StageProps & {started:IntroClock}) {
     {Array.from({length:count},(_,i)=>{const item=props.items[i%props.items.length];
       const graphic=/\.svg(?:[?#]|$)|\/logo\./i.test(item.image);
       return <div key={i} data-dom-slot={i}
-      onPointerEnter={()=>{hover.current=i}} onPointerLeave={()=>{if(hover.current===i)hover.current=-1}}
+      onPointerEnter={()=>{hover.current=i;wake.current?.()}} onPointerLeave={()=>{if(hover.current===i){hover.current=-1;wake.current?.()}}}
       style={{display:'none',position:'absolute',left:0,top:0,width:448,height:268.8,transformOrigin:'0 0'}}>
       <div data-panel="" style={{position:'absolute',inset:0,transformOrigin:'100% 100%',filter:'drop-shadow(1px 2px 2px #273e5440)'}}>
         <div style={{position:'absolute',inset:'8.203125% 5.416667%',display:'grid',placeItems:'center',background:graphic?'#6b758b':item.image?'#ededeb':'linear-gradient(130deg,#817598,#c7cee1)',overflow:'hidden',borderRadius:4}}>
@@ -289,6 +329,7 @@ export default function ArchiveStage(props: StageProps) {
   const started=useRef(0);
   const live = useRef(props);
   live.current = props;
+  const wake=useStageWake(props);
   const [fallback, setFallback] = useState(false);
   const [startRenderer,setStartRenderer]=useState(false);
   useEffect(()=>{
@@ -319,6 +360,7 @@ export default function ArchiveStage(props: StageProps) {
     renderer.transmissionResolutionScale=.5;
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate=false;
     const scene=new THREE.Scene();
     scene.background=new THREE.Color('#d1dfe4');
     scene.fog=new THREE.FogExp2(0xd1dfe4,.0065);
@@ -382,41 +424,63 @@ export default function ArchiveStage(props: StageProps) {
     scene.add(holder);
     const circular=live.current.circular===true && items.length>1;
     const total=physicalCount(items.length,circular);
-    const leaves = Array.from({length:total},(_,i)=>{
-      const group=createSlide(items[i%items.length]);
-      group.userData.archiveSlot=i;
-      
-      scene.add(group);
-      return group;
-    });
+    const leaves=new Map<number,THREE.Group>();
     const ray=new THREE.Raycaster();
     const mouse=new THREE.Vector2(3,3);
 
     const lens=createArchiveFocus(renderer);
     const focusPlane=new THREE.Vector3();
-    let dirty=true,disposed=false,tickHandle=0,dragId:number|null=null,dragX=0,dragY=0,dragOffset=0,hoverSlot=-1;
+    let dirty=true,disposed=false,dragId:number|null=null,dragX=0,dragY=0,dragOffset=0,hoverSlot=-1;
+    let pointerX=0,pointerY=0,needsPick=false;
     let pickedOffset:number|null=null,dragged=false;
     const lifts=new Float32Array(total),velocities=new Float32Array(total);
     let position=live.current.index,target=position,selected=live.current.index,activeSlot=-1;
-    let lastPhase=live.current.phase,phaseStart=started.current||performance.now(),prev=performance.now();
-    let lastPaint=0,announced=false,prepared=false,firstPaint=0,frameW=1,frameH=1;
-    activeSlot=selected;setSlideActive(leaves[activeSlot],true);
-    const preload=[selected,selected+1,selected-1].filter(i=>circular||i>=0&&i<total);
-    Promise.all(preload.map(i=>whenSlideReady(leaves[circular?mod(i,total):i]))).then(()=>{
-      if(!disposed){prepared=true;dirty=true}
+    let lastPhase=live.current.phase,phaseStart=started.current||performance.now();
+    let announced=false,prepared=false,firstPaint=0,frameW=0,frameH=0;
+    const frames=stageFrames(tick,()=>!!live.current.suspended,()=>{
+      const id=dragId;
+      dragId=null;dragOffset=0;hoverSlot=-1;needsPick=false;dirty=true;
+      if(id!==null&&canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+      canvas.style.cursor='grab';
     });
-    const startTime=phaseStart;
+    function invalidate(){dirty=true;frames.wake()}
+    wake.current=invalidate;
+    function ensureSlide(i:number){
+      let group=leaves.get(i);
+      if(!group){
+        group=createSlide(items[i%items.length]);group.userData.archiveSlot=i;
+        group.visible=false;scene.add(group);leaves.set(i,group);
+        whenSlideReady(group).then(()=>{if(!disposed&&leaves.get(i)===group)invalidate()});
+      }
+      return group;
+    }
+    activeSlot=selected;
+    setSlideActive(ensureSlide(activeSlot),true);
+    const preload=[selected,selected+1,selected-1].filter(i=>circular||i>=0&&i<total);
+    const ready=preload.map(i=>whenSlideReady(ensureSlide(circular?mod(i,total):i)));
+    // Start visible prints together. Off-camera members do not need decoded 4K frame buffers.
+    for(let i=0;i<total;i++){
+      const {slot}=slideDepth(i,selected,total,1,circular);
+      if(slot>=-1.65&&slot<=5.1)ensureSlide(i);
+    }
+    Promise.all(ready).then(()=>{
+      if(!disposed){prepared=true;invalidate()}
+    });
     function size(){
-      frameW=Math.max(1,container.clientWidth);frameH=Math.max(1,container.clientHeight);
+      const w=container.clientWidth,h=container.clientHeight;
+      if(!w||!h||live.current.suspended)return;
       const nativeRatio=window.devicePixelRatio||1;
-      const budget=Math.sqrt((3840*2160)/(frameW*frameH));
-      renderer.setPixelRatio(Math.min(nativeRatio,budget,renderer.capabilities.maxTextureSize/Math.max(frameW,frameH)));
+      const budget=Math.sqrt((3840*2160)/(w*h));
+      const ratio=Math.min(nativeRatio,budget,renderer.capabilities.maxTextureSize/Math.max(w,h));
+      if(w===frameW&&h===frameH&&ratio===renderer.getPixelRatio())return;
+      frameW=w;frameH=h;
+      renderer.setPixelRatio(ratio);
       renderer.setSize(frameW,frameH,false);
       lens.resize();
       camera.aspect=frameW/frameH;
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
-      dirty=true;
+      invalidate();
     }
     const observer=new ResizeObserver(size);
     observer.observe(container);size();
@@ -424,7 +488,7 @@ export default function ArchiveStage(props: StageProps) {
       const bounds=canvas.getBoundingClientRect();
       mouse.set((x-bounds.left)/bounds.width*2-1,1-(y-bounds.top)/bounds.height*2);
       ray.setFromCamera(mouse,camera);
-      const first=ray.intersectObjects(leaves.filter(l=>l.visible),true)[0];
+      const first=ray.intersectObjects(Array.from(leaves.values()).filter(l=>l.visible),true)[0];
       if(!first)return -1;
       let node: THREE.Object3D | null=first.object;
       while(node && node.userData.archiveSlot===undefined)node=node.parent;
@@ -434,6 +498,7 @@ export default function ArchiveStage(props: StageProps) {
     function down(e:PointerEvent){
       if(!e.isPrimary || e.button!==0 || dragId!==null || live.current.phase!=='browse')return;
       dragId=e.pointerId;dragX=e.clientX;dragY=e.clientY;dragOffset=0;dragged=false;
+      needsPick=false;invalidate();
       canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';
     }
     function move(e:PointerEvent){
@@ -441,18 +506,16 @@ export default function ArchiveStage(props: StageProps) {
         const dx=e.clientX-dragX;
         if(Math.hypot(dx,e.clientY-dragY)>=10)dragged=true;
         dragOffset=clamp(dx/Math.max(110,Math.min(230,frameW*.18)),-1,1);
-        dirty=true;
+        invalidate();
       } else if(e.isPrimary && live.current.phase==='browse'){
-        const slot=pick(e.clientX,e.clientY);
-        hoverSlot=slot;canvas.style.cursor=slot>=0?'pointer':'grab';
-        dirty=true;
+        pointerX=e.clientX;pointerY=e.clientY;needsPick=true;frames.wake();
       }
     }
     function release(e:PointerEvent){
       if(e.pointerId!==dragId)return;
       const dx=e.clientX-dragX,dy=e.clientY-dragY;
       dragId=null;dragOffset=0;if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);
-      canvas.style.cursor='grab';dirty=true;
+      canvas.style.cursor='grab';invalidate();
       if(e.type!=='pointerup'||live.current.phase!=='browse')return;
       if(Math.abs(dx)>Math.max(22,frameW*.018)&&Math.abs(dx)>Math.abs(dy)*.8)requestMove(live.current,dx>0?1:-1);
       else if(!dragged&&Math.hypot(dx,dy)<10){
@@ -463,20 +526,24 @@ export default function ArchiveStage(props: StageProps) {
         }
       }
     }
-    function leave(){hoverSlot=-1;dirty=true}
+    function leave(){needsPick=false;if(hoverSlot!==-1){hoverSlot=-1;invalidate()}}
     function contextLost(e:Event){e.preventDefault();setFallback(true)}
     canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);
     canvas.addEventListener('lostpointercapture',release);
     canvas.addEventListener('pointerleave',leave);canvas.addEventListener('webglcontextlost',contextLost);
-    function tick(now:number){
-      if(disposed)return;
-      tickHandle=requestAnimationFrame(tick);
-      if(!prepared)return;
+    function tick(now:number,dt:number){
+      if(!prepared||live.current.suspended||!frameW||!frameH)return false;
       const state=live.current;
-      const dt=Math.min((now-prev)/1000,.1);prev=now;
+      if(needsPick){
+        needsPick=false;
+        const slot=pick(pointerX,pointerY);
+        if(slot!==hoverSlot){hoverSlot=slot;dirty=true}
+        canvas.style.cursor=slot>=0?'pointer':'grab';
+      }
       if(lastPhase!==state.phase){
         lastPhase=state.phase;phaseStart=now;dirty=true;
+        renderer.shadowMap.needsUpdate=true;
       }
       if(state.phase==='extract'&&pickedOffset!==null){
         target+=pickedOffset;pickedOffset=null;selected=state.index;hoverSlot=-1;dirty=true;
@@ -503,31 +570,39 @@ export default function ArchiveStage(props: StageProps) {
       const pose=intro?(orbit===0?'front':'orbit'):state.phase;
       if(canvas.dataset.pose!==pose)canvas.dataset.pose=pose;
       const extract=state.phase==='extract'?(state.reduced?1:smooth(time/EXTRACT_SECONDS)):0;
-      const moving=dirty||intro||Math.abs(old-position)>.00001||lifting||(state.phase==='extract'&&time<EXTRACT_SECONDS+.1);
-      if(!moving && now-lastPaint<(now-startTime<6500?220:1600))return;
-      dirty=false;lastPaint=now;
+      const moving=dirty||intro||old!==position||lifting||(state.phase==='extract'&&time<=EXTRACT_SECONDS+.1);
+      if(!moving)return false;
+      dirty=false;
       activeSlot=circular?mod(target,total):target;
       for(let i=0;i<total;i++){
-        const group=leaves[i];
         // Finite sections retain one physical slot per item; projects circulate off-camera.
         const {slot:depth,z}=slideDepth(i,position,total,orbit,circular);
-        group.visible=depth>=-1.65&&depth<=5.1&&!(depth<-.05&&orbit<.54);
+        const visible=depth>=-1.65&&depth<=5.1&&!(depth<-.05&&orbit<.54);
+        let group=leaves.get(i);
+        if(!group&&depth>=-2.65&&depth<=6.1)group=ensureSlide(i);
+        if(!group)continue;
+        if(group.visible!==visible)renderer.shadowMap.needsUpdate=true;
+        group.visible=visible;
+        const keep=(depth>=-3.65&&depth<=7.1)||(circular&&depth>=total-3.65);
+        if(!keep&&i!==activeSlot){scene.remove(group);disposeSlide(group);leaves.delete(i);continue}
         if(!group.visible)continue;
+        if(group.position.z!==z||lifting||state.phase==='extract')renderer.shadowMap.needsUpdate=true;
         setSlideActive(group,focusCoverage(depth));
         group.position.z=z;
         setSlideLift(group,lifts[i]*.035+(i===activeSlot?extract*2.49:0),lifts[i]*.0235);
       }
-      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,extract,leaves[activeSlot].position.z);
-      focusPlane.set(0,CARD_Y,state.phase==='browse'?0:leaves[activeSlot].position.z);
+      const activeZ=slideDepth(activeSlot,position,total,orbit,circular).z;
+      poseCamera(camera,frameW,frameH,state.introWidth,state.introOrigin,orbit,extract,activeZ);
+      focusPlane.set(0,CARD_Y,state.phase==='browse'?0:activeZ);
       lens.render(scene,camera,focusPlane,orbit);
       if(!firstPaint)firstPaint=performance.now();
       const coverOpacity=intro?1-smooth(Math.min(time-.09,(now-firstPaint)/1000)/.23):0;
       showCover(cover,coverOpacity);
       if(!announced&&state.phase!=='extract'&&(!intro||time>=INTRO_SECONDS&&coverOpacity===0)){announced=true;state.onReady()}
+      return position!==goal||lifting||intro&&!announced||state.phase==='extract'&&extract<1;
     }
-    tickHandle=requestAnimationFrame(tick);
     return ()=>{
-      disposed=true;cancelAnimationFrame(tickHandle);observer.disconnect();
+      disposed=true;wake.current=null;frames.dispose();observer.disconnect();
       canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);
       canvas.removeEventListener('pointerup',release);canvas.removeEventListener('pointercancel',release);
       canvas.removeEventListener('lostpointercapture',release);
@@ -535,7 +610,7 @@ export default function ArchiveStage(props: StageProps) {
       lens.dispose();key.shadow.dispose();stamp.dispose();shadow.geometry.dispose();shadow.material.dispose();
       floor.geometry.dispose();floor.material.dispose();sweepTexture.dispose();disposeArchiveModels();env.dispose();renderer.dispose();canvas.remove();
     };
-  },[itemKey,fallback,props.circular,started,startRenderer]);
+  },[itemKey,fallback,props.circular,started,startRenderer,wake]);
   return <div ref={host} data-archive-stage="true" style={{position:'absolute',inset:0,overflow:'hidden',background:sweepBackground}}>{fallback?<StillStage {...props} started={started}/>:<FrontCover title={props.phase==='enter'?props.introTitle:undefined} width={props.introWidth} origin={props.introOrigin} started={started}/>}</div>;
 }
 

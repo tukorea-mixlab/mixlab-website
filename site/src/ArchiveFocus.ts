@@ -6,10 +6,11 @@ export const archiveToneMask={value:0};
 // World point focus follows the selected slide's upright XY plane along the straight Z rails.
 // Passing a number instead uses a conventional camera-space focus distance.
 export function createArchiveFocus(renderer:THREE.WebGLRenderer){
-  const size=new THREE.Vector2(), inversePV=new THREE.Matrix4();
+  const size=new THREE.Vector2(), css=new THREE.Vector2(), inversePV=new THREE.Matrix4();
+  const offsets=Array.from({length:12},()=>new THREE.Vector2());
   const uniforms={
     frame:{value:null as THREE.Texture|null}, depthMap:{value:null as THREE.Texture|null},
-    invPV:{value:inversePV}, px:{value:new THREE.Vector2()}, focus:{value:0},
+    invPV:{value:inversePV}, offsets:{value:offsets}, focus:{value:0},
     range:{value:new THREE.Vector2()}, strength:{value:0}, taps:{value:12}, planeFocus:{value:true},
   };
   const post=new THREE.ShaderMaterial({
@@ -23,7 +24,7 @@ export function createArchiveFocus(renderer:THREE.WebGLRenderer){
       uniform sampler2D frame, depthMap;
       uniform mat4 invPV;
       uniform float focus, strength, taps;
-      uniform vec2 range, px;
+      uniform vec2 range, offsets[12];
       uniform bool planeFocus;
 
       float fromFocus(vec2 p,float depth){
@@ -39,7 +40,7 @@ export function createArchiveFocus(renderer:THREE.WebGLRenderer){
         // Opaque unlit photographs write alpha zero to this off-screen target. Keep the
         // original print values, even under the bloom of a bright metal highlight.
         #ifdef TONE_MAPPING
-        if(depth<.999999) s.rgb=mix(s.rgb,toneMapping(s.rgb),s.a);
+        if(depth<.999999 && s.a>0.) s.rgb=mix(s.rgb,toneMapping(s.rgb),s.a);
         #endif
         return s.rgb;
       }
@@ -54,11 +55,10 @@ export function createArchiveFocus(renderer:THREE.WebGLRenderer){
           // onto another slide behind it. Pixel offsets are in CSS pixels.
           for(int i=0;i<12;i++){
             if(float(i)>=taps)break;
-            float n=float(i)+.5, a=n*2.399963;
-            vec2 uv=clamp(screenUV+vec2(cos(a),sin(a))*sqrt(n/taps)*radius*px,vec2(0.),vec2(1.));
+            vec2 uv=clamp(screenUV+offsets[i]*radius,vec2(0.),vec2(1.));
             float tapDepth=texture2D(depthMap,uv).x;
-            float tapOffset=fromFocus(uv,tapDepth);
-            float weight=(offset<-.35)?mix(.06,1.,smoothstep(.18,.78,abs(tapOffset))):1.;
+            float weight=1.;
+            if(offset<-.35) weight=mix(.06,1.,smoothstep(.18,.78,abs(fromFocus(uv,tapDepth))));
             sum+=weight*displayLinear(uv,tapDepth);
             total+=weight;
           }
@@ -103,12 +103,16 @@ export function createArchiveFocus(renderer:THREE.WebGLRenderer){
   }
   function resize(){
     renderer.getDrawingBufferSize(size);
-    const css=new THREE.Vector2();renderer.getSize(css);
+    renderer.getSize(css);
     supported=supportsHDR && size.x>=360 && size.y>=240;
     // Keep native UHD/4K crisp. Supersampled or 8K canvases resolve through a 4K buffer.
     const budget=Math.min(1,Math.min(4096,renderer.capabilities.maxTextureSize)/Math.max(size.x,size.y),Math.sqrt(8847360/(size.x*size.y)));
     size.multiplyScalar(budget).floor();uniforms.taps.value=size.x*size.y>4200000?6:12;
-    uniforms.px.value.set(1/Math.max(1,css.x),1/Math.max(1,css.y));
+    // Same disk and depth gate at every resolution; compute tap offsets once per resize.
+    offsets.forEach((v,i)=>{
+      const n=i+.5, angle=n*2.399963, length=Math.sqrt(n/uniforms.taps.value);
+      v.set(Math.cos(angle)*length/Math.max(1,css.x),Math.sin(angle)*length/Math.max(1,css.y));
+    });
     if(!supported){
       target?.dispose();target=undefined;restorePrints();return;
     }

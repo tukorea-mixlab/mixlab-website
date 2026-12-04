@@ -72,6 +72,13 @@ export default function OpticalApp() {
   }
   const index = Math.max(0,list.findIndex(item => item.id === selectedId));
   const current = list[index];
+  const reading = !!(view.read && current);
+  const [retainedRail,setRetainedRail] = useState<Section>();
+  useEffect(() => {
+    if (flat || !section) setRetainedRail(undefined);
+    else if (!reading) setRetainedRail(section);
+    else setRetainedRail(previous => previous === section ? previous : undefined);
+  },[flat,section,reading]);
   const timer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const seenHint = useRef<Section|null>(null);
@@ -156,9 +163,18 @@ export default function OpticalApp() {
   }, []);
   useEffect(() => {
     if (flat) return;
-    void loadStage();
     document.title = (view.read && current ? current.title : menu?.name || 'Optical Archive')+' · MIXLAB';
   }, [flat,view.read,current,menu]);
+  useEffect(() => {
+    if (flat || section) return;
+    const warm = () => { void loadStage(); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, {timeout:1500});
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm,250);
+    return () => window.clearTimeout(id);
+  },[flat,section]);
 
   function select(cat:Section, button?:HTMLButtonElement) {
     if (cat === section && !view.read) return;
@@ -243,20 +259,22 @@ export default function OpticalApp() {
   return <div className={'optical '+(section ? view.read ? 'is-read' : 'is-stage' : 'is-index')} data-phase={section ? view.read ? 'read' : phase : 'menu'} data-section={section}
     style={phase==='enter' && origin ? {'--origin-frame':origin.frameMix,'--origin-ink':origin.ink} as CSSProperties : undefined}>
     <Header mode="archive" section={section} onHome={home} onSection={select} onToggle={switchOff}/>
-    {!section ? <><main className="index-screen" aria-label="MIXLAB 아카이브">
+    {!section && <><main className="index-screen" aria-label="MIXLAB 아카이브">
       <div className="deck-menu">{menus.map(m =>
         <button key={m.id} data-front={m.id} className="front-card" onClick={e => select(m.id,e.currentTarget)} aria-label={m.name+' · '+m.ko}>
           <span className="front-face"><span className="slide-window"><span className="slide-name">{m.name}</span></span><span className="front-skin" aria-hidden="true"/></span>
         </button>
       )}</div>
-    </main><footer className="index-credit"><SiteCredit/></footer></> : view.read && current ? <div ref={detailPane} tabIndex={-1} className="reading-pane">
+    </main><footer className="index-credit"><SiteCredit/></footer></>}
+    {reading && current && <div ref={detailPane} tabIndex={-1} className="reading-pane">
       <FlatDetail item={current} section={menu!.name} onBack={backFromDetail} entries={entries} questionId={view.questionId || (oldQuestion ? view.id : undefined)}/>
-    </div> : <main className="archive-screen" aria-label={menu?.name+' 카드 아카이브'}>
+    </div>}
+    {section && (!reading || retainedRail === section) && <main className="archive-screen" hidden={reading} aria-label={menu?.name+' 카드 아카이브'}>
       {list.length > 0 && <Suspense fallback={origin && phase==='enter' ? <div className="menu-loading-face" aria-hidden="true" style={{left:origin.x,top:origin.y,width:origin.width,height:origin.height}}>
         <div className="front-face"><span className="slide-window"><span className="slide-name">{menu!.name}</span></span><span className="front-skin"/></div></div> : null}>
-        <Stage key={section} items={list} index={index} phase={phase} direction={dir} reduced={reduced} onMove={move} onOpen={open} onReady={ready} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={menu!.name}/>
+        <Stage key={section} items={list} index={index} phase={phase} suspended={reading} direction={dir} reduced={reduced} onMove={move} onOpen={open} onReady={ready} canOpen={canOpen} openableId={section==='about'?'publications':undefined} circular={circular} introOrigin={origin} introTitle={menu!.name}/>
       </Suspense>}
-      <div className="stage-top">
+      {!reading && <><div className="stage-top">
         <button ref={backBtn} className="stage-back glass" type="button" onClick={home} aria-label={menu!.name+' · 전체 카드로 돌아가기'}><BackIcon/>{menu!.name}</button>
         {section === 'project' && <FieldFilter value={filter} disabled={phase !== 'browse'} onChange={setFilter}/>}
       </div>
@@ -274,7 +292,7 @@ export default function OpticalApp() {
             <button className="stage-view glass" onClick={() => open()} disabled={phase !== 'browse'}>View</button>
           </div>}
         {hint && phase === 'browse' && <div className="drag-toast glass" role="status">마우스로 드래그하여 넘기기</div>}
-      </> : <p className="optical-loading">공개된 카드가 없습니다.</p>}
+      </> : <p className="optical-loading">공개된 카드가 없습니다.</p>}</>}
     </main>}
     {phase === 'extract' && <div className="whiteout" aria-hidden="true"/>}
   </div>;
