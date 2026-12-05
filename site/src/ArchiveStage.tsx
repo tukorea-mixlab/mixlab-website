@@ -433,6 +433,34 @@ export default function ArchiveStage(props: StageProps) {
   const [fallback, setFallback] = useState(false);
   const [startRenderer,setStartRenderer]=useState(false);
   useEffect(()=>{
+    const surface=host.current;
+    if(!surface||props.suspended||props.phase!=='browse'||props.items.length<2)return;
+    let lastEvent=-Infinity,lastStep=-Infinity,lastDelta=0,travel=0,stepped=false;
+    function wheel(e:WheelEvent){
+      if(e.ctrlKey||e.metaKey||e.altKey||e.buttons||e.defaultPrevented||
+        document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))return;
+      const units=e.deltaMode;
+      // A positive horizontal wheel delta moves the content left, like dragging left.
+      const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?-e.deltaX:(e.shiftKey?-e.deltaY:e.deltaY);
+      if(!delta)return;
+      if(e.cancelable)e.preventDefault();
+      const now=e.timeStamp;
+      if(now-lastEvent>160||Math.sign(delta)!==Math.sign(lastDelta)){travel=0;stepped=false;}
+      // A trackpad's decaying tail belongs to one swipe. Repeated mouse-wheel
+      // notches can still advance without waiting for the entire wheel to stop.
+      const notch=units!==WheelEvent.DOM_DELTA_PIXEL||(delta===lastDelta&&Number.isInteger(delta)&&Math.abs(delta)>=48);
+      lastEvent=now;
+      lastDelta=delta;
+      if(stepped&&(!notch||now-lastStep<90))return;
+      travel+=delta;
+      if(Math.abs(travel)<(units===WheelEvent.DOM_DELTA_PIXEL?24:1))return;
+      requestMove(live.current,Math.sign(travel));
+      travel=0;stepped=true;lastStep=now;
+    }
+    surface.addEventListener('wheel',wheel,{passive:false});
+    return ()=>surface.removeEventListener('wheel',wheel);
+  },[props.items,props.phase,props.suspended]);
+  useEffect(()=>{
     // Paint the button at its measured menu position before starting synchronous GPU setup.
     let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>setStartRenderer(true))});
     return ()=>cancelAnimationFrame(frame);
@@ -449,7 +477,7 @@ export default function ArchiveStage(props: StageProps) {
       return;
     }
     const canvas=renderer.domElement;
-    canvas.setAttribute('aria-label','아카이브 슬라이드 장치. 좌우로 드래그하거나 이전·다음 카드 버튼을 사용하세요.');
+    canvas.setAttribute('aria-label','카드 아카이브. 스크롤하거나 좌우로 드래그해 탐색하세요. 이전·다음 카드 버튼도 사용할 수 있습니다.');
     canvas.style.cssText='width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab';
     container.appendChild(canvas);
     const cover=container.querySelector<HTMLElement>('[data-front-cover]');

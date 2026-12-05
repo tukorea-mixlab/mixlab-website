@@ -325,7 +325,7 @@ export default function OpticalApp() {
             </div>
             <button className="stage-view glass" onClick={() => open()} disabled={phase !== 'browse'}>View</button>
           </div>}
-        {hint && phase === 'browse' && <div className="drag-toast glass" role="status">마우스로 드래그하여 넘기기</div>}
+        {hint && phase === 'browse' && <div className="drag-toast glass" role="status">스크롤하거나 좌우로 드래그하여 넘기기</div>}
       </> : <p className="archive-empty" role="status">{view.query ? '검색 결과가 없습니다.' : '공개된 카드가 없습니다.'}</p>}</>}
     </main>}
     {phase === 'extract' && <div className="whiteout" aria-hidden="true"/>}
