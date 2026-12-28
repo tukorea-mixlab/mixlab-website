@@ -20,7 +20,7 @@ export default function App({location}:{location:string;mobile?:boolean;responsi
   function reload(){try{setEntries(readEntries());setError('');}catch{setEntries(seed);setError('브라우저 저장 자료를 읽지 못했습니다. 기본 자료를 표시합니다.');}}
   useEffect(()=>{reload();window.addEventListener('storage',reload);return()=>window.removeEventListener('storage',reload);},[]);
   const {path,entry,title}=pageInfo(location,entries);
-  useEffect(()=>{document.title=title==='MIXLAB'?'MIXLAB · Collective Portrait':title+' · MIXLAB';},[title]);
+  useEffect(()=>{document.title=path==='/'?title:title+' · MIXLAB';},[path,title]);
   useEffect(()=>{
     const anchor=window.location.hash.slice(1);
     if(anchor==='project-index')return scrollToProjectIndex();
