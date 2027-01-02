@@ -11,11 +11,11 @@ function listenWidth(callback:()=>void) {
 }
 const isMobile=()=>window.matchMedia(mobileQuery).matches;
 
-export function projectRows(entries:Entry[],kind:'project'|'tool') {
+export function projectRows(entries:Entry[],kind:'project'|'tool',group?:string) {
   if(kind==='tool')return publicEntries(entries,'tool');
   const rows=publicEntries(entries,'project','featured');
   const canonical=new Set(rows.filter(row=>row.kind==='project').map(row=>row.title.trim().toLowerCase()));
-  return rows.filter(row=>row.kind==='project'||!canonical.has(row.title.trim().toLowerCase()));
+  return rows.filter(row=>(!group||row.group===group)&&(row.kind==='project'||!canonical.has(row.title.trim().toLowerCase())));
 }
 function Arrow({back=false}:{back?:boolean}) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" className={back?'pd-back':undefined}>
@@ -41,11 +41,11 @@ function readPosition(compact:boolean) {
   const page=Number(params.get('page'));
   return {query:params.get('q')||'',page:Number.isSafeInteger(page)&&page>0?page:1};
 }
-type DirectoryProps={entries:Entry[];kind?:'project'|'tool';compact?:boolean;preview?:(row?:Entry)=>void};
-export default function ProjectDirectory({entries,kind='project',compact=false,preview}:DirectoryProps) {
+type DirectoryProps={entries:Entry[];kind?:'project'|'tool';group?:string;compact?:boolean;preview?:(row?:Entry)=>void};
+export default function ProjectDirectory({entries,kind='project',group,compact=false,preview}:DirectoryProps) {
   const mobile=useSyncExternalStore(listenWidth,isMobile,()=>false);
   const [{query,page},setPosition]=useState(()=>readPosition(compact));
-  const rows=useMemo(()=>projectRows(entries,kind),[entries,kind]);
+  const rows=useMemo(()=>projectRows(entries,kind,group),[entries,kind,group]);
   const results=useMemo(()=>{
     const term=query.trim().toLowerCase();
     return term ? rows.filter(row=>[row.title,row.tags,row.group,row.summary].join(' ').toLowerCase().includes(term)) : rows;
@@ -117,7 +117,7 @@ export default function ProjectDirectory({entries,kind='project',compact=false,p
   }
   return <div className={'pd-directory'+(compact?' pd-compact':' pd-full')} role="region" aria-label={subject+' 탐색'}>
     {!compact&&<div className="pd-toolbar">
-      <span className="pd-count">{subject} {rows.length}개</span>
+      <span className="pd-count">{group||subject} {results.length}개</span>
       <label className="pd-search">
         <svg viewBox="0 0 24 24" aria-hidden="true" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
         <input type="search" aria-label={subject+' 목록 검색'} placeholder="제목 · 키워드 검색" value={query} onChange={e=>change(1,e.target.value)}/>
@@ -156,7 +156,10 @@ export default function ProjectDirectory({entries,kind='project',compact=false,p
         {!compact&&<span aria-hidden="true" className="pd-ordinal">{String(start+i+1).padStart(2,'0')}</span>}
         <ProjectCover row={row}/>
         <span className="pd-caption"><strong>{row.title}</strong><span className="pd-explore" aria-hidden="true">↗</span></span>
-        {row.tags&&<span className="pd-tags">{row.tags.split(',').map(tag=>tag.trim()).filter(Boolean).join(' · ')}</span>}
+        {(row.tags||(!compact&&row.group))&&<span className="pd-tags">
+          {!compact&&row.group&&<span className="pd-category">{row.group}</span>}
+          {row.tags.split(',').map(tag=>tag.trim()).filter(Boolean).join(' · ')}
+        </span>}
       </a>)}
     </div>
     {results.length===0&&<p role="status" className="pd-empty">{query?'일치하는 결과가 없습니다.':'아직 공개된 '+subject+'가 없습니다.'}

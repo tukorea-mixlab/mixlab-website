@@ -14,7 +14,7 @@ export function pageInfo(input:string,entries:Entry[]=seed) {
   const entry=entries.find(row=>row.id===id&&row.status==='published');
   return {path,entry,title:path==='/search'?'Search':routes[path]||entry?.title||'페이지를 찾을 수 없습니다'};
 }
-const navSection:Record<string,string>={'/news':'/aboutus','/publication_journal':'/aboutus','/publication_conference':'/aboutus','/ms-student-current':'/people','/design-tools':'/project'};
+const navSection:Record<string,string>={'/news':'/aboutus','/publication_journal':'/aboutus','/publication_conference':'/aboutus','/ms-student-current':'/people','/funded-projects':'/project','/student-projects':'/project','/design-tools':'/project'};
 export default function App({location}:{location:string;mobile?:boolean;responsive?:boolean}) {
   const [entries,setEntries]=useState(seed),[error,setError]=useState('');
   function reload(){try{setEntries(readEntries());setError('');}catch{setEntries(seed);setError('브라우저 저장 자료를 읽지 못했습니다. 기본 자료를 표시합니다.');}}
@@ -32,7 +32,7 @@ export default function App({location}:{location:string;mobile?:boolean;responsi
     case '/': body=<PortraitHome entries={entries}/>;break;
     case '/aboutus':body=<About entries={entries}/>;break;
     case '/people':body=<People entries={entries}/>;break;
-    case '/project':case '/design-tools':body=<Projects entries={entries} path={path}/>;break;
+    case '/project':case '/funded-projects':case '/student-projects':case '/design-tools':body=<Projects entries={entries} path={path}/>;break;
     case '/publication_journal':case '/publication_conference':body=<Publications entries={entries} path={path}/>;break;
     case '/qna':body=<Contact entries={entries}/>;break;
     case '/news':case '/ms-student-current':body=<Stories title={title} rows={publicEntries(entries,path==='/news'?'news':'research')}/>;break;

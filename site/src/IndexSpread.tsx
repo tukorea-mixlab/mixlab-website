@@ -40,8 +40,7 @@ export function Spread({title,children,tools,visual,chapters=[],onChapter}:{
 
 export function Preview({row}:{row?:Entry}){
   if(!row||!safeImage(row.image))return null;
-  const person=row.kind==='director'||row.kind==='person';
-  return <a className={'spread-plate'+(person?' is-profile':'')} href={url(row)} aria-label={row.title+' 상세 보기'}>
+  return <a className="spread-plate" href={url(row)} aria-label={row.title+' 상세 보기'}>
     <img key={row.image} src={row.image} srcSet={projectImageCandidates(row.image)} sizes="36vw" alt=""/>
   </a>;
 }

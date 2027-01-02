@@ -63,12 +63,19 @@ export function About({entries}:Props){
  </Spread>;
 }
 function Tabs({items,path}:{items:string[][],path:string}){return <nav className="tabs" aria-label="목록 구분">{items.map(([p,t])=><a key={p} href={p} aria-current={path===p?'page':undefined}>{t}</a>)}</nav>}
+const projectTabs=[
+ ['/project','All projects'],
+ ['/funded-projects','Funded projects','산학·지원 과제'],
+ ['/student-projects','Student projects','학생 프로젝트'],
+ ['/design-tools','Design tools']
+];
 export function Projects({entries,path}:Props&{path:string}){
  const kind=path==='/design-tools'?'tool':'project';
- const [row,preview]=useState<Entry|undefined>(()=>projectRows(entries,kind)[0]);
- return <Spread title="Projects" tools={<Tabs path={path} items={ [['/project','Lab projects'],['/design-tools','Design tools']] }/>}
+ const group=projectTabs.find(([p])=>p===path)?.[2];
+ const [row,preview]=useState<Entry|undefined>(()=>projectRows(entries,kind,group)[0]);
+ return <Spread title="Projects" tools={<Tabs path={path} items={projectTabs}/>}
    visual={row?<Preview row={row}/>:<DotPrint mark="/media/logo.webp"/>}>
-   <ProjectDirectory entries={entries} kind={kind} preview={preview}/>
+   <ProjectDirectory entries={entries} kind={kind} group={group} preview={preview}/>
  </Spread>;
 }
 export function Publications({entries,path}:Props&{path:string}){
@@ -82,13 +89,12 @@ export function Publications({entries,path}:Props&{path:string}){
 export function People({entries}:Props){
  const members=publicEntries(entries,'person'),groups=Array.from(new Set(members.map(r=>r.group)));
  const directors=publicEntries(entries,'director');
- const [row,preview]=useState<Entry>();
  const sections=groups.map((g,i)=>({id:'members-'+i,title:/master/i.test(g)?'석사 연구원':/undergraduate/i.test(g)?'학부 연구원':g||'Members'}));
- return <Spread title="People" chapters={[{id:'directors',title:'Directors'},...sections,{id:'alumni',title:'Alumni'}]} visual={<Preview row={row||directors[0]||members[0]}/>}>
+ return <Spread title="People" chapters={[{id:'directors',title:'Directors'},...sections,{id:'alumni',title:'Alumni'}]}>
  <Block id="directors" title="Directors">{directors.map(r=>{
  const education=r.body.split(/학력[ㅤ\s]*/)[1]?.split('전문분야')[0]?.trim();
  const career=r.body.split('주요경력')[1]?.split('연구실적')[0].trim().split(/\r?\n/).filter(line=>line.trim())??[];
- return <section key={r.id} id={'item-'+r.id} className="director" onPointerEnter={()=>preview(r)} onFocus={()=>preview(r)}>{r.image&&<a href={url(r)}><img src={r.image} alt={r.title}/></a>}<div><h3><a href={url(r)}>{r.title} <span aria-hidden="true">↗</span></a></h3><dl>
+ return <section key={r.id} id={'item-'+r.id} className="director">{r.image&&<a href={url(r)}><img src={r.image} alt={r.title}/></a>}<div><h3><a href={url(r)}>{r.title} <span aria-hidden="true">↗</span></a></h3><dl>
   {[['직위(직급)',r.summary],['이메일',r.link.replace('mailto:','')],['학력',education],['전문분야',r.group]].map(([k,v])=>v&&<div key={k}><dt>{k}</dt><dd>{k==='이메일'?<a href={safeLink(r.link)}>{v}</a>:v}</dd></div>)}
   {career.length>0&&<div><dt>주요경력</dt><dd>{career.slice(0,4).join('\n')}
    {career.length>4&&<details className="career-disclosure">
@@ -97,7 +103,7 @@ export function People({entries}:Props){
    </details>}
   </dd></div>}
  </dl></div></section>;
- })}</Block>{groups.map((g,i)=><Block key={g} {...sections[i]}><Gallery rows={members.filter(r=>r.group===g)} style="members" preview={preview}/></Block>)}<Block id="alumni" title="Alumni"><Accordion rows={publicEntries(entries,'alumni')}/></Block></Spread>;
+ })}</Block>{groups.map((g,i)=><Block key={g} {...sections[i]}><Gallery rows={members.filter(r=>r.group===g)} style="members"/></Block>)}<Block id="alumni" title="Alumni"><Accordion rows={publicEntries(entries,'alumni')}/></Block></Spread>;
 }
 function Accordion({rows}:{rows:Entry[]}){return <div className="accordion">{rows.map(r=><details key={r.id}><summary>{r.title}</summary><p className="lines">{r.body}</p></details>)}</div>}
 export function Contact({entries}:Props){
@@ -114,7 +120,7 @@ export function Contact({entries}:Props){
 export function Detail({r,mobile=false}:{r:Entry;mobile?:boolean}){
  const people=r.kind==='person'||r.kind==='director',project=['featured','project','tool'].includes(r.kind);
  if(people||project){
-  const label=people?(r.kind==='director'?'지도교수':/master/i.test(r.group)?'석사 연구원':'학부 연구원'):(r.kind==='tool'?'디자인 도구':'연구 프로젝트');
+  const label=people?(r.kind==='director'?'지도교수':/master/i.test(r.group)?'석사 연구원':'학부 연구원'):(r.kind==='tool'?'디자인 도구':r.group||'연구 프로젝트');
   const item:Slide={...r,label,color:'',image:projectImageSource(r.image),projectTypes:project?[r.kind==='tool'?'tools':'research']:undefined};
   return <FlatDetail item={item} section={people?'People':'Projects'} entries={[]} backHref={parent[r.kind]} onBack={()=>window.location.assign(parent[r.kind])}/>;
  }

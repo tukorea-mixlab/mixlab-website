@@ -3,7 +3,7 @@ import raw from './seed.json';
 export type Entry = (typeof raw)[number];
 export const seed: Entry[] = raw;
 export const categories: Record<string,string> = {news:'News',featured:'Featured',project:'Lab Projects',tool:'Design Tools',director:'Directors',person:'Lab Members',alumni:'Alumni',research:'Master’s Research',journal:'Journal',conference:'Conference',faq:'FAQ',settings:'연구실 정보'};
-export const routes: Record<string,string> = {'/':'MIXLAB','/aboutus':'About us','/people':'People','/ms-student-current':'Master’s Research','/project':'Projects','/design-tools':'Design Tools','/publication_journal':'Journal Publications','/publication_conference':'Conference Proceedings','/qna':'Contact','/news':'News','/admin':'로컬 콘텐츠 관리'};
+export const routes: Record<string,string> = {'/':'MIXLAB','/aboutus':'About us','/people':'People','/ms-student-current':'Master’s Research','/project':'Projects','/funded-projects':'Funded Projects','/student-projects':'Student Projects','/design-tools':'Design Tools','/publication_journal':'Journal Publications','/publication_conference':'Conference Proceedings','/qna':'Contact','/news':'News','/admin':'로컬 콘텐츠 관리'};
 export const parent: Record<string,string> = {featured:'/project',project:'/project',tool:'/design-tools',director:'/people',person:'/people',alumni:'/people',research:'/ms-student-current',news:'/news',journal:'/publication_journal',conference:'/publication_conference',faq:'/qna',settings:'/aboutus'};
 export const aliases: Record<string,string> = {'/206a1040-1408-80a2-b13a-d204cedba231':'/news','/271a1040-1408-802e-980f-f6bde94999f5':'/232a1040-1408-8070-803c-c4ac20eef0ef'};
 const prefix='mixlab.local.v1.';

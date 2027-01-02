@@ -6,10 +6,10 @@ export function SearchResults({entries,query}:{entries:Entry[]; query:string}) {
   const q = query.trim().toLowerCase();
   const pages = Object.entries(routes).filter(([path,title])=>path!=='/admin' && path!=='/' && title.toLowerCase().includes(q));
   const hits = q ? entries.filter(row=>row.status==='published' && row.kind!=='settings' &&
-    [row.title,row.summary,row.tags,row.body].join(' ').toLowerCase().includes(q)) : [];
+    [row.title,row.summary,row.tags,row.body,row.kind==='project'?row.group:''].join(' ').toLowerCase().includes(q)) : [];
   return <div className="results">
     {pages.map(([path,title])=><a key={path} href={path}>{title}<small>페이지</small></a>)}
-    {hits.map(row=><a key={row.id} href={url(row)}>{row.title}<small>{categories[row.kind]}</small></a>)}
+    {hits.map(row=><a key={row.id} href={url(row)}>{row.title}<small>{row.kind==='project'&&row.group||categories[row.kind]}</small></a>)}
     {!hits.length && !pages.length && <p role="status">검색 결과가 없습니다.</p>}
   </div>;
 }
